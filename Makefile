@@ -1,4 +1,4 @@
-.PHONY: all dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers clean
+.PHONY: all dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-prediction-counts hrs-prediction-test clean
 
 PYTHON ?= python
 
@@ -81,56 +81,94 @@ hrs-pathways-no-bmi:
 hrs-images:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py images
 
-## D31-D35 extended from diabetes (and death) to the other three outcomes; same profiles, folds
+## D31-D35 extended from diabetes (and death) to the other outcomes (cancer added, hypertension dropped, 2026-11-09;
+## new depression added 2026-11-13, D48); same profiles, folds
 ## and seeds, outcomes overridden on the command line. `make -k hrs-outcomes` runs all five and
 ## keeps going past a failure; each writes its own report. Times scaled from the diabetes runs.
 ## The stability profile's networks include mix_stacked and k1x5, so it also re-checks D30 per outcome.
 hrs-outcomes: hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways
 
-hrs-outcomes-stability:  # ~8 h
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py stability --profile stability --conditions hibpe hearte death
+hrs-outcomes-stability:  # ~10 h
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py stability --profile stability --conditions hearte cancre death depression
 
 hrs-outcomes-learning-curve:  # ~5 h
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py learning-curve --profile learning_curve --conditions hibpe hearte
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py learning-curve --profile learning_curve --conditions hearte cancre
 
 hrs-outcomes-scaling:
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile scaling --conditions hibpe hearte
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile scaling --conditions hearte cancre
 
-hrs-outcomes-subgroups:  # ~3 h
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py subgroups --profile subgroups --conditions hibpe hearte death
+hrs-outcomes-subgroups:  # ~4 h
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py subgroups --profile subgroups --conditions hearte cancre death depression
 
-hrs-outcomes-pathways:  # ~5 h
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py pathways --profile pathways --conditions hibpe hearte death
+hrs-outcomes-pathways:  # ~6 h
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py pathways --profile pathways --conditions hearte cancre death depression
 
 ## Step B (STATE question 19). `make -k hrs-b` runs all three; each command writes its own report(s).
 hrs-b: hrs-comparisons hrs-ages hrs-bmi-trajectory
 
 ## D38-D40: time-order shuffles, image only vs statics only, and stacking, against the original
-## fits on the run's folds; all four outcomes (~3 h each, ~12 h in all).
+## fits on the run's folds; the five default outcomes (~2.5 h each, ~12 h in all). Time order:
+## person and history shuffles (D47; v1 reports: fixed and person).
 hrs-comparisons:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons
 
 ## D37: the main run (every benchmark, CNN, RNN, maps) at three more ages of the status
-## interview: bin 9 is 66-68, 11 is 70-72, 15 is 78-80; one report per age (~3-4 h each).
+## interview: bin 9 is 66-68, 11 is 70-72, 15 is 78-80; one report per age (~4-5 h each).
 hrs-ages:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --status-bin 9
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --status-bin 11
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --status-bin 15
 
 ## D41: the BMI row removed, kept at one wave, flattened to its level, or shuffled; networks and
-## LightGBM refitted against the original fits; diabetes and hypertension (~2.5 h each, ~5 h in all).
+## LightGBM refitted against the original fits; diabetes (~2.5 h; hypertension dropped 2026-11-09).
 hrs-bmi-trajectory:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile bmi_trajectory
 
 ## D42-D43: socioeconomic rows removed / at the person mean / shuffled together, fitted on people with a
-## socioeconomic shock only (wealth or income fall, Medicaid, poverty, home loss); four outcomes (under ~9 h).
+## socioeconomic shock only (wealth or income fall, Medicaid, poverty, home loss); the five default outcomes (under ~11 h).
 hrs-ses-order:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile ses_order
 
-## D44: the D41 BMI arms fitted on people whose BMI rose or fell by 3+ kg/m2 only; diabetes and
-## hypertension (under ~5 h).
+## D44: the D41 BMI arms fitted on people whose BMI rose or fell by 3+ kg/m2 only; diabetes
+## (under ~2.5 h; hypertension dropped 2026-11-09).
 hrs-bmi-changers:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile bmi_changers
+
+## D41's arms on the other outcomes' top rows: depressive symptoms (heart and new depression),
+## vigorous activity and smoking (death); one report each (~2-3 h each, ~10 h in all).
+hrs-row-trajectory:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile row_trajectory_heart
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile row_trajectory_death_activity
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile row_trajectory_death_smoking
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile row_trajectory_depression
+
+## A test of the canvas design (D46, tested, not adopted): diabetes on one age grid from 50 for everyone,
+## labelled at the last interview, with the gray-pattern benchmark and AUC by age band.
+hrs-canvas-test:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_test
+
+## Canvas tests of the image itself (D47): latest value of each row only (three
+## outcomes); diabetes without BMI; diabetes without BMI, latest values only.
+hrs-canvas-latest:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_latest
+
+hrs-canvas-no-bmi:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi_latest
+
+## D38's time shuffles on the canvas (D47): the whole history, and the earlier waves only.
+hrs-canvas-time-order:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile canvas_time_order
+
+## The prediction test run on v1 (2026-11-13) that became D48, the v2 defaults: death within 6 years
+## (full follow-up) and new depression at the next wave, the interview at 74-76 in the image.
+RAND_V1 = data/hrs/randhrs1992_2022v1_STATA/randhrs1992_2022v1.dta
+hrs-prediction-counts:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py counts --profile prediction_test --rand-file $(RAND_V1)
+
+hrs-prediction-test:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile prediction_test --rand-file $(RAND_V1)
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile prediction_test --rand-file $(RAND_V1)
 
 clean:
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

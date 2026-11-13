@@ -5,6 +5,7 @@ the codebook (``tests/fixtures/rand_hrs_fixture.py``); single-person frames buil
 hand pin down each outcome rule exactly.
 """
 
+import json
 import re
 
 import numpy as np
@@ -27,6 +28,7 @@ from utils.shared_hrs_ingest import (
     build_hrs_model_input,
     hrs_model_input_path,
     ingest_rand,
+    read_rand,
     required_columns,
 )
 from utils.shared_model_input import CENSORED, DEATH, DISEASE, STREAM_NAMES, read_model_input, write_model_input
@@ -261,6 +263,15 @@ def test_upper_case_names_read_the_same(fixture, ingested, tmp_path) -> None:
     assert np.array_equal(upper.obs_time, ingested.obs_time)
 
 
+def test_v2_name_for_sex_reads_as_the_v1_name(fixture, ingested, tmp_path) -> None:
+    # RAND's v2 release renamed RAGENDER to RASEX, same codes; the code keeps the v1 name.
+    path = fx.write_fixture(tmp_path / "v2.dta", fixture, uppercase=True, renames={"ragender": "rasex"})
+    renamed = ingest_rand(path)
+    assert np.array_equal(renamed.M, ingested.M) and np.allclose(renamed.X, ingested.X, equal_nan=True)
+    assert np.array_equal(read_rand(path, columns=["ragender"]).values["ragender"],
+                          read_rand(fx.write_fixture(tmp_path / "v1.dta", fixture), columns=["ragender"]).values["ragender"])
+
+
 def test_written_file_reads_back(ingested, tmp_path) -> None:
     back = read_model_input(write_model_input(ingested, tmp_path / "hrs.npz"))
     assert np.array_equal(back.entry_time, ingested.entry_time)
@@ -286,3 +297,17 @@ def test_dictionary_documents_every_column_read() -> None:
         assert f"{head.upper()}w{tail.upper()}" in text, stem
     for name in STATIC_COLUMNS:
         assert re.search(rf"\b{name.upper()}\b", text), name
+
+
+def test_report_header_names_the_data_file_and_code_state(fixture_path, tmp_path) -> None:
+    """Every blind report says which RAND file it ran on (metadata only) and whether the code was committed."""
+    from utils.shared_secure_report import SecureReport
+
+    report = SecureReport("header_check", source="hrs", out_dir=tmp_path, data_file=fixture_path)
+    body = json.loads(report.write().read_text())
+    stamp = body["data_file"]
+    assert stamp["name"] == fixture_path.name and stamp["bytes"] == fixture_path.stat().st_size
+    assert "modified" in stamp and body["git_dirty"] in (True, False, None)
+    missing = SecureReport("header_check", source="hrs", out_dir=tmp_path, data_file=tmp_path / "absent.dta")
+    assert missing.body["data_file"] == {"name": "absent.dta", "release": tmp_path.name, "missing": True}
+    assert "data_file" not in SecureReport("header_check", source="simulation", out_dir=tmp_path).body

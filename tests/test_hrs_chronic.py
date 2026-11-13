@@ -23,7 +23,8 @@ from utils.data_analysis_04_hrs_chronic_cnn import (
 )
 from utils.data_creation_01_hrs_schema_report import schema_report, stem_of
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS, window_features
-from utils.shared_hrs_chronic import CONDITIONS, build_chronic_dataset, chronic_columns
+from utils.shared_hrs_chronic import (CONDITIONS, build_canvas_dataset, build_chronic_dataset, canvas_counts, chronic_columns,
+                                      image_variant)
 from utils.shared_hrs_ingest import CHANNELS
 from utils.shared_hrs_variables import DOMAINS, EXTENDED, EXTENDED_VARIABLES, STATICS
 from utils.shared_hrs_ingest import RandFrame, read_rand
@@ -111,6 +112,29 @@ def test_prevalent_cases_stay_in() -> None:
     assert data.y.tolist() == [1]
 
 
+def test_controls_with_an_earlier_yes_are_counted_by_age() -> None:
+    clean = person({8: {"age": 70}, 11: {"age": 75}}, hhidpn=1010)
+    flipped = person({3: {"age": 48, "diabe": 1}, 6: {"age": 64, "diabe": 1}, 11: {"age": 75}}, hhidpn=2010)
+    in_bin = person({8: {"age": 70}, 10: {"age": 74.2, "diabe": 1}, 11: {"age": 75.8}}, hhidpn=3010)
+    case = person({6: {"age": 64, "diabe": 1}, 11: {"age": 75, "diabe": 1}}, hhidpn=4010)
+    data = chronic(clean, flipped, in_bin, case, status_bin=13)
+    assert data.y.tolist() == [0, 0, 0, 1]
+    assert data.report["controls_with_earlier_yes"] == {
+        "before_50": 1, "in_image_ages": 1, "earlier_in_status_bin": 1, "age_unknown": 0, "any": 2}
+
+
+def test_cases_are_counted_by_the_age_of_their_first_yes() -> None:
+    at_entry = person({6: {"age": 64, "diabe": 1}, 11: {"age": 75, "diabe": 1}}, hhidpn=1010)
+    in_panel = person({5: {"age": 62}, 7: {"age": 66.5, "diabe": 1}, 11: {"age": 75, "diabe": 1}}, hhidpn=2010)
+    at_status = person({8: {"age": 70}, 11: {"age": 75, "diabe": 1}}, hhidpn=3010)
+    control = person({8: {"age": 70}, 11: {"age": 75}}, hhidpn=4010)
+    bands = chronic(at_entry, in_panel, at_status, control, status_bin=13).report["cases_by_first_yes_age"]
+    assert list(bands["entered_with_it"])[:2] == ["before_50", "50-52"] and list(bands["entered_with_it"])[-2:] == ["74+", "age_unknown"]
+    assert bands["entered_with_it"]["64-66"] == 1 and sum(bands["entered_with_it"].values()) == 1
+    assert bands["first_reported_in_panel"]["66-68"] == 1 and bands["first_reported_in_panel"]["74+"] == 1
+    assert sum(bands["first_reported_in_panel"].values()) == 2
+
+
 # death within the horizon (D25): status interview at 75, horizon 10 years -> age 85
 def test_death_inside_the_horizon_is_a_case() -> None:
     data = chronic(person({8: {"age": 70}, 11: {"age": 75}}, radage_m=80 * 12), condition="death", status_bin=13)
@@ -130,6 +154,133 @@ def test_vital_status_unknown_at_the_horizon_is_left_out() -> None:
     lost = person({8: {"age": 70}, 11: {"age": 75}, 13: {"status": 7}})  # dropped, no death date
     data = chronic(lost, condition="death", status_bin=13)
     assert data.n == 0 and data.report["excluded"]["vital_status_unknown_at_horizon"] == 1
+
+
+# --- the prediction test: new depression, the status interview in the image, full follow-up ---
+def test_new_depression_is_cesd_4_plus_at_the_next_wave_among_people_under_4_now() -> None:
+    w = lambda age, cesd: {"age": age, "r{w}cesd": cesd}  # noqa: E731
+    case = person({8: w(70, 1), 11: w(75, 1), 12: w(77, 5)}, hhidpn=1010)
+    control = person({8: w(70, 1), 11: w(75, 2), 12: w(77, 2), 13: w(79, 6)}, hhidpn=2010)  # 4+ only two waves on
+    recurrence = person({8: w(70, 6), 11: w(75, 2), 12: w(77, 4)}, hhidpn=3010)  # depressed before, kept
+    depressed_now = person({8: w(70, 1), 11: w(75, 5), 12: w(77, 5)}, hhidpn=4010)
+    died = person({8: w(70, 1), 11: w(75, 1), 12: {"status": 5}}, hhidpn=5010)
+    skipped = person({8: w(70, 1), 11: w(75, 1), 13: w(79, 6)}, hhidpn=6010)  # no interview at the next wave
+    data = chronic(case, control, recurrence, depressed_now, died, skipped, condition="depression")
+    assert data.y.tolist() == [1, 0, 1]
+    excluded = data.report["excluded"]
+    assert excluded["depressed_at_status_interview"] == 1 and excluded["no_cesd_at_next_interview"] == 2
+    details = data.report["details"]
+    assert details["next_interview_missing"]["died"] == 1 and details["next_interview_missing"]["alive_not_interviewed"] == 0
+    assert details["earlier_depression"] == {"cases": 1, "controls": 0}
+    assert details["two_wave_window"] == {"cases": 4, "controls": 0}  # case, control, recurrence, skipped
+    assert data.report["image_bins"] == 12  # the status interview stays out by default
+
+
+def test_the_status_interview_goes_into_the_image_when_asked() -> None:
+    w = lambda age, cesd: {"age": age, "r{w}cesd": cesd}  # noqa: E731
+    one = person({8: w(70, 1), 11: w(75, 3), 12: w(77, 5)})
+    frame = RandFrame.from_records([one], columns=chronic_columns())
+    data = build_chronic_dataset(frame, "depression", 13, channel_set="extended", static_set="core",
+                                 image_through_status=True)
+    c = data.channel_names.index("depressive_symptoms")
+    assert data.report["image_bins"] == 13 and data.X.shape[2] == 13
+    assert data.X[0, c, 12] == 3 and data.X[0, c, 10] == 1  # 74-76 and 70-72
+    assert not data.M[0, :, 11].any()  # 72-74 not interviewed; nothing from the label wave (77) anywhere
+    condition = build_chronic_dataset(frame, "diabe", 13, channel_set="extended", static_set="core",
+                                      image_through_status=True)
+    assert condition.report["image_bins"] == 12 and condition.report["image_through_status"] is False  # labelled at it
+
+
+def test_full_follow_up_keeps_only_status_interviews_a_horizon_before_the_last_wave() -> None:
+    early = person({8: {"age": 70}, 11: {"age": 75}}, hhidpn=1010, radage_m=90 * 12)  # 2012 + 6 <= 2022
+    late = person({11: {"age": 69}, 14: {"age": 75}}, hhidpn=2010, rabyear=1943, radage_m=78 * 12)  # 2018 + 6 > 2022
+    frame = RandFrame.from_records([early, late], columns=chronic_columns())
+    data = build_chronic_dataset(frame, "death", 13, 6, death_full_follow_up=True)
+    assert data.y.tolist() == [0]
+    assert data.report["excluded"]["status_interview_too_late_for_full_follow_up"] == 1
+    assert data.report["details"]["full_follow_up"]["last_status_wave_year"] == 2016
+    kept_all = build_chronic_dataset(frame, "death", 13, 6)
+    assert kept_all.y.tolist() == [0, 1]  # without it, the recent death stays and recent survivors would not
+
+
+def test_the_prediction_test_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    smoke, config = module.load_config("smoke"), module.load_config("prediction_test")
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "networks", "training", "benchmarks", "attribution")})
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.counts(args, config)
+    counts = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_counts_*.json")).read_text())
+    assert set(counts["prediction"]) == {"death", "depression"}
+    assert "two_wave_window" in counts["prediction"]["depression"]["details"]
+    module.run(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json")).read_text())
+    for outcome in ("death", "depression"):
+        section = body["conditions"][outcome]
+        assert section["dataset"]["image_bins"] == 13 and section["dataset"]["image_through_status"] is True
+        assert np.array(section["maps"]["rnn"]["eg_abs"]["all"], dtype=float).shape[1] == 13
+    module.comparisons(args, config)
+    found = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_comparisons_*.json")).read_text())
+    assert "time_history/cnn - original/cnn" in found["conditions"]["depression"]["summary"]["gaps"]["time_order"]
+
+
+# --- the canvas design (counts only) ----------------------------------------------------
+def canvas(*records: dict, horizons=(10,)):
+    frame = RandFrame.from_records(list(records), columns=chronic_columns())
+    return canvas_counts(frame, ["diabe"], list(horizons))
+
+
+def test_canvas_condition_is_read_at_the_last_interview_at_any_age() -> None:
+    late = person({3: {"age": 58}, 6: {"age": 64}, 9: {"age": 70, "diabe": 1}}, hhidpn=1010)  # no 74-76 interview
+    young = person({12: {"age": 56}, 14: {"age": 60}}, hhidpn=2010, rabyear=1962)
+    entry_case = person({5: {"age": 60, "diabe": 1}, 7: {"age": 64, "diabe": 1}}, hhidpn=3010)
+    single = person({8: {"age": 80}}, hhidpn=4010)
+    teen = person({8: {"age": 45}, 9: {"age": 47}}, hhidpn=5010)  # never 50+
+    out = canvas(late, young, entry_case, single, teen)["conditions"]["diabe"]
+    assert (out["kept"], out["cases"], out["controls"]) == (3, 2, 1)
+    assert out["excluded"]["one_interview_only"] == 1 and out["excluded"]["no_interview_from_50"] == 1
+    assert out["cases_already_at_first_interview"] == 1 and out["cases_first_reported_in_the_panel"] == 1
+    assert out["by_age_at_label"]["60-70"] == {"n": 2, "cases": 1} and out["by_age_at_label"]["70-80"] == {"n": 1, "cases": 1}
+    assert out["by_interviews_before_label"]["2"] == {"n": 1, "cases": 1}
+
+
+def test_canvas_death_landmarks_are_every_interview_with_one_before_it() -> None:
+    # Interviews at 60, 64 and 70; dies at 72. Landmarks at 64 (dies within 10 y) and 70 (dies within 10 y).
+    died = person({5: {"age": 60}, 7: {"age": 64}, 10: {"age": 70}}, hhidpn=1010, radage_m=72 * 12)
+    # Interviews at 60, 64; alive and interviewed at 76: the landmark at 64 is a known survivor at 10 y.
+    alive = person({5: {"age": 60}, 7: {"age": 64}, 13: {"age": 76}}, hhidpn=2010)
+    out = canvas(died, alive, horizons=(4, 10))["death_landmark"]
+    ten = out["10y"]["every_landmark"]
+    assert ten["landmarks"] == 4 and ten["deaths"] == 2 and ten["known_alive"] == 1 and ten["vital_status_unknown"] == 1
+    assert ten["people"] == 2 and ten["people_who_died"] == 1
+    first = out["10y"]["first_landmark_per_person"]
+    assert (first["people_with_a_landmark"], first["deaths"], first["known_alive"]) == (2, 1, 1)
+    four = out["4y"]["every_landmark"]  # 64 -> 68: alive at 70 for the first, a death at 72 within 70 -> 74
+    assert four["deaths"] == 1
+    # Waves 5, 7, 10, 13 are 2000, 2004, 2010, 2016: with h = 10 only landmarks up to 2012 have full follow-up.
+    full = out["10y"]["full_follow_up"]
+    assert full["last_landmark_wave_year"] == 2012
+    assert (full["every_landmark"]["landmarks"], full["every_landmark"]["vital_status_unknown"]) == (3, 0)
+
+
+def test_canvas_dataset_puts_every_interview_in_its_bin_the_label_one_included() -> None:
+    case = person({3: {"age": 58, "r{w}bmi": 31.0}, 6: {"age": 64}, 9: {"age": 70, "diabe": 1, "r{w}bmi": 40.0}},
+                  hhidpn=1010)
+    old = person({10: {"age": 92, "r{w}bmi": 22.0}, 12: {"age": 99, "r{w}bmi": 21.0}}, hhidpn=2010, rabyear=1910)
+    single = person({8: {"age": 66, "r{w}bmi": 27.0}}, hhidpn=3010)  # one interview: left out
+    frame = RandFrame.from_records([case, old, single], columns=chronic_columns())
+    data = build_canvas_dataset(frame, "diabe", channel_set="core", static_set="core")
+    bmi = data.channel_names.index("bmi")
+    assert data.X.shape[2] == 25 and data.y.tolist() == [1, 0]
+    assert data.report["excluded"]["one_interview_only"] == 1
+    assert data.X[0, bmi, 4] == pytest.approx(31.0)  # 58 is bin 5 (58-60)
+    assert data.X[0, bmi, 10] == pytest.approx(40.0)  # the label interview, 70, is in view: bin 11
+    assert data.X[1, bmi, 21] == pytest.approx(22.0)  # 92 is bin 22 (92-94)
+    assert data.X[1, bmi, 24] == pytest.approx(21.0)  # 99 is in the open last bin, 98+
+    assert data.label_age.tolist() == pytest.approx([70, 99]) and data.static_names[-1] == "age_at_label"
+    assert data.static[:, -1].tolist() == pytest.approx([70, 99])
 
 
 def test_window_means_follow_the_age_clock() -> None:
@@ -245,6 +396,120 @@ def test_schema_report_on_the_fixture_has_no_rows(fixture, fixture_path, tmp_pat
     ids = {str(int(v)) for v in fixture.columns["hhidpn"][0]}
     assert not any(i in json.dumps(body) for i in ids if len(i) > 6)  # no person id anywhere
     assert stem_of("r12bmi") == ("r{w}bmi", 12) and stem_of("rabyear") == ("rabyear", None)
+
+
+def test_counts_on_the_fixture_has_the_canvas_and_no_small_cells(fixture_path, tmp_path) -> None:
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("smoke")
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True})()
+    module.counts(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_counts_*.json")).read_text())
+    canvas_section = body["canvas"]
+    assert set(canvas_section["conditions"]) == set(config["canvas_counts"]["conditions"])
+    assert set(canvas_section["death_landmark"]) == {f"{h}y" for h in config["canvas_counts"]["death_horizons"]}
+
+    def leaves(node):
+        if isinstance(node, dict):
+            for value in node.values():
+                yield from leaves(value)
+        else:
+            yield node
+    assert not [v for v in leaves(canvas_section) if isinstance(v, int) and not isinstance(v, bool) and 0 < v < 11]
+
+
+def test_the_canvas_test_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    smoke, config = module.load_config("smoke"), module.load_config("canvas_test")
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "networks", "training", "benchmarks", "attribution")})
+    config["networks"]["cnn"]["architecture"]["dilations"] = [1, 2, 4, 8]  # as canvas_test: 25 bins in view
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.run(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json")).read_text())
+    section = body["conditions"]["diabe"]
+    assert section["dataset"]["image_bins"] == 25 and section["static_names"][-1] == "age_at_label"
+    assert set(section["metrics_mean"]) == ({*BENCHMARKS, "lightgbm_mask", "cnn", "rnn"} - {"elastic_net_cells"})
+    assert "elastic_net_cells" not in section["folds"][0]["metrics"]
+    assert section["auc_by_age_mean"] and all("lightgbm_mask" in v for v in section["auc_by_age_mean"].values())
+    assert np.array(section["maps"]["cnn"]["eg_signed"]["all"], dtype=float).shape[1] == 25
+
+
+def test_image_variant_keeps_only_the_latest_value_of_each_row_and_drops_rows(fixture_path) -> None:
+    frame = read_rand(fixture_path, columns=chronic_columns(["diabe"], "extended"))
+    data = build_canvas_dataset(frame, "diabe", "extended", "extended")
+    latest = image_variant(data, drop_rows=["bmi"], latest_only=True)
+    assert "bmi" not in latest.channel_names and latest.X.shape[1] == data.X.shape[1] - 1
+    assert len(latest.channel_domains) == len(latest.channel_names)
+    assert np.array_equal(latest.y, data.y) and np.array_equal(latest.static, data.static, equal_nan=True)
+    keep = [data.channel_names.index(c) for c in latest.channel_names]
+    before = data.M[:, keep, :]
+    assert latest.M.sum(axis=2).max() == 1  # one cell per person and row at most
+    assert np.array_equal(latest.M.any(axis=2), before.any(axis=2))  # whoever had the row still has it
+    K = data.M.shape[2]
+    last_before = K - 1 - np.argmax(before[:, :, ::-1], axis=2)
+    i, c = np.nonzero(latest.M.any(axis=2))
+    assert np.array_equal(np.argmax(latest.M, axis=2)[i, c], last_before[i, c])  # in the latest bin, same value
+    assert np.allclose(latest.X[i, c, last_before[i, c]], data.X[:, keep, :][i, c, last_before[i, c]])
+    assert np.isnan(latest.X[~latest.M]).all()
+    with pytest.raises(Exception):
+        image_variant(data, drop_rows=["not_a_row"])
+
+
+def test_the_canvas_no_bmi_latest_test_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    smoke, config = module.load_config("smoke"), module.load_config("canvas_no_bmi_latest")
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "networks", "training", "benchmarks", "attribution")})
+    config["networks"]["cnn"]["architecture"]["dilations"] = [1, 2, 4, 8]
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.run(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json")).read_text())
+    section = body["conditions"]["diabe"]
+    assert "bmi" not in section["channel_names"] and section["image_variant"]["latest_only"] is True
+    rows = len(section["channel_names"])
+    assert np.array(section["maps"]["rnn"]["eg_abs"]["all"], dtype=float).shape == (rows, 25)
+
+
+def test_the_history_shuffle_keeps_the_latest_wave_in_place(fixture_path) -> None:
+    from utils.data_analysis_04_hrs_chronic_cnn_comparisons import time_shuffled
+    frame = read_rand(fixture_path, columns=chronic_columns(["diabe"], "extended"))
+    data = build_canvas_dataset(frame, "diabe", "extended", "extended")
+    shuffled = time_shuffled(data, "history", np.random.default_rng(0))
+    seen = data.M.any(axis=1)
+    K = seen.shape[1]
+    last = K - 1 - np.argmax(seen[:, ::-1], axis=1)
+    rows = np.arange(data.n)
+    assert np.array_equal(shuffled.M[rows, :, last], data.M[rows, :, last])
+    assert np.allclose(shuffled.X[rows, :, last], data.X[rows, :, last], equal_nan=True)
+    assert np.array_equal(shuffled.M.any(axis=1), seen)  # the same bins observed
+    many = seen.sum(axis=1) >= 3
+    assert not np.array_equal(shuffled.M[many], data.M[many]) or not np.allclose(
+        shuffled.X[many], data.X[many], equal_nan=True)  # something earlier moved
+
+
+def test_the_canvas_time_order_comparison_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    smoke, config = module.load_config("smoke"), module.load_config("canvas_time_order")
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "networks", "training", "benchmarks", "attribution")})
+    config["networks"]["cnn"]["architecture"]["dilations"] = [1, 2, 4, 8]
+    config["conditions"] = ["diabe"]
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.comparisons(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_comparisons_*.json")).read_text())
+    summary = body["conditions"]["diabe"]["summary"]
+    gaps = summary["gaps"]["time_order"]
+    assert "time_history/rnn - original/rnn" in gaps and "time_history/lightgbm_cells - original/lightgbm_cells" in gaps
+    assert "time_person/cnn - time_history/cnn" in gaps
+    assert not any(k.startswith("time_fixed") for k in summary["models"])
 
 
 def test_the_analysis_runs_end_to_end_on_the_fixture(fixture_path, tmp_path) -> None:
@@ -689,11 +954,12 @@ def test_comparisons_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     report = next(tmp_path.glob("04_hrs_chronic_cnn_comparisons_*.json"))
     body = json.loads(report.read_text())
     summary = body["conditions"]["diabe"]["summary"]
-    for key in ("original/cnn", "original/logistic_static", "time_fixed/rnn", "time_person/lightgbm_cells",
+    for key in ("original/cnn", "original/logistic_static", "time_history/rnn", "time_person/lightgbm_cells",
+                "time_history/lightgbm_cells",
                 "image_only/cnn", "image_only/lightgbm_summary", "statics_only/lightgbm_static",
                 "stack/all", "stack/benchmarks", "stack/networks", "average/all"):
         assert key in summary["models"], key
-    assert "time_fixed/lightgbm_cells" not in summary["models"]  # a fixed order changes nothing for a tree on cells
+    assert not any(k.startswith("time_fixed") for k in summary["models"])  # v2 default arms: person, history (D47)
     assert "stack/all - stack/benchmarks" in summary["gaps"]["ensemble"]
     assert "image_only/rnn - original/rnn" in summary["gaps"]["inputs"]
     assert set(summary["stack_weights"]["all"]) == {"logistic_summary", "lightgbm_summary", "lightgbm_cells", "cnn", "rnn"}
@@ -735,6 +1001,31 @@ def test_bmi_trajectory_profile_runs_on_the_fixture(fixture_path, tmp_path) -> N
     module.savedir = lambda style: style_dir
     module.figures(type("Args", (), {"report": str(report), "reference": None})())
     assert len(list(style_dir.glob("comparisons_diabe_*"))) == len(module.load_style(module.NOTEBOOK)["formats"])
+
+
+@pytest.mark.parametrize("profile, condition, row", [("row_trajectory_heart", "hearte", "depressive_symptoms"),
+                                                     ("row_trajectory_death_activity", "death", "vigorous_activity"),
+                                                     ("row_trajectory_death_smoking", "death", "smoking"),
+                                                     ("row_trajectory_depression", "depression", "depressive_symptoms")])
+def test_row_trajectory_profiles_run_on_the_fixture(fixture_path, tmp_path, profile, condition, row) -> None:
+    """D41's arms on another outcome's top row, shrunk to seconds: the arms are named by that row."""
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config(profile)
+    assert config["conditions"] == [condition] and config["comparisons"]["bmi_trajectory"]["row"] == row
+    smoke = module.load_config("smoke")
+    config["networks"] = smoke["networks"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "device", "benchmarks")})
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.comparisons(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_comparisons_*.json")).read_text())
+    summary = body["conditions"][condition]["summary"]
+    for how in ("none", "single", "level", "shuffled"):
+        for m in ("cnn", "rnn", "lightgbm_summary", "lightgbm_cells"):
+            assert f"{row}_{how}/{m}" in summary["models"], (how, m)
+    assert f"{row}_single/rnn - original/rnn" in summary["gaps"]["bmi_trajectory"]
 
 
 def test_rows_variant_shuffles_the_socioeconomic_rows_together(extended_diabetes) -> None:

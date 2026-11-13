@@ -546,14 +546,16 @@ def _missing_bytes(stata_type: int, code: str) -> bytes:
     raise ValueError(f"no missing values for Stata type {stata_type}")
 
 
-def write_fixture(path: Path = DEFAULT_PATH, fixture: Fixture | None = None, uppercase: bool = False) -> Path:
+def write_fixture(path: Path = DEFAULT_PATH, fixture: Fixture | None = None, uppercase: bool = False,
+                  renames: dict[str, str] | None = None) -> Path:
     """Write ``fixture`` as a Stata 118 ``.dta`` with its missing codes in place.
 
     pandas writes only system missing (``.``), so cells carrying a code are written
     as 0 and then overwritten in the data section with the code's bytes.
     """
     fixture = fixture or build_fixture()
-    rename = (lambda c: c.upper()) if uppercase else (lambda c: c)
+    renames = renames or {}  # e.g. {"ragender": "rasex"}, as RAND's v2 release names it
+    rename = (lambda c: renames.get(c, c).upper()) if uppercase else (lambda c: renames.get(c, c))
     frame = pd.DataFrame(
         {
             rename(name): np.where(codes == "", np.nan_to_num(values), 0).astype(fixture.storage[name])

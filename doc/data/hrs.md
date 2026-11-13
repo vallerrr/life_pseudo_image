@@ -49,7 +49,8 @@ letter is part of the provenance and must not be normalised away.
 
 | directory | wave / content | size |
 |---|---|---|
-| `randhrs1992_2022v1_STATA` | RAND HRS Longitudinal File, 1992–2022, v1 — the harmonised file | 1.6 GB |
+| `randhrs1992_2022v2_STATA` | RAND HRS Longitudinal File, 1992–2022, V2 — the harmonised file, **the default from 2026-11-09** | 1.7 GB |
+| `randhrs1992_2022v1_STATA` | the same, V1 — every report before 2026-11-09 (pass `--rand-file` to use it) | 1.6 GB |
 | `h92f1b_STATA` … `h22e3a_STATA` | raw core waves, 1992 through 2022 | 74 MB – 337 MB each |
 | `a93f2a_STATA`, `a95f2b_STATA` | AHEAD 1993 and 1995 cohorts | 38 MB, 74 MB |
 | `hd10f6b_STATA` | 2010 exit/other supplement | 282 MB |
@@ -57,6 +58,21 @@ letter is part of the provenance and must not be normalised away.
 Each directory ships a `.dta` and its codebook PDF (`randhrs1992_2022v1.pdf`,
 `README_fat22.pdf`, …). **The codebooks are the intended reference under a `blind`
 tier** — code is written against them, not against rows.
+
+**V1 → V2** (V2 codebook, "What's New", pp. 8–13). 45,234 → 45,165 rows: 69 respondents
+dropped as ineligible for the Early Gen X cohort or the minority oversample, 8 re-assigned to
+another household (Appendix A). 2022 core moves from the Early Release (V3.0, February 2025)
+to the Final Release (V2.0, July 2026); the tracker from 2022 Early V2.0 to Final V1.0.
+Social Security and SSDI income rebuilt in most waves, so `HwITOT` (income row) can change;
+income, wealth and poverty imputations redone with the 2022 final data. New variable sets
+(smoking and vaping, cancer treatment, falls and hip fracture, anhedonia, pain, heart
+detail, persistent problems, weight history) that the dictionary below does not read. The
+2020 and 2022 duplicate cases in HRS's September 2026 data alerts are *not* fixed in V2.
+One column we read was renamed: `RAGENDER` "R Gender" is `RASEX` "R Sex" in V2, same Tracker
+source and codes (1.Male, 2.Female); the code keeps `ragender` and reads either
+(`shared_hrs_ingest.COLUMN_ALIASES`), and the schema report lists it under `requested/renamed`.
+Every other requested column is present in V2 (schema report of 2026-11-09). Every report from 2026-11-09 records its file under `data_file`. Page numbers below are
+the V1 codebook's; V2 splits the health section in five, so its pages differ there.
 
 ## Dictionary
 

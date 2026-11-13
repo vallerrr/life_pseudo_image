@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from utils.shared_hrs_ingest import read_rand
+from utils.shared_hrs_ingest import file_columns, read_rand
 from utils.shared_secure_report import SecureReport
 
 _WAVE_NAME = re.compile(r"^([a-z]+?)(\d{1,2})([a-z_].*)$")
@@ -72,7 +72,6 @@ def _storage(code: Any) -> str:
 
 def schema_report(path: Path, columns: list[str], report: SecureReport, max_levels: int = 20) -> None:
     head = header(path)
-    lower = {n.lower(): n for n in head["names"]}
     report.add("file/name", Path(path).name)
     report.add("file/n_rows", report.count(head["n_rows"]) if head["n_rows"] is not None else None)
     report.add("file/n_columns", len(head["names"]))
@@ -86,11 +85,13 @@ def schema_report(path: Path, columns: list[str], report: SecureReport, max_leve
             entry["waves"].append(wave)
     report.add("file/stems", {s: {"waves": sorted(e["waves"]), "label": e["label"]} for s, e in sorted(stems.items())})
 
-    present = [c for c in columns if c in lower]
-    report.add("requested/absent", [c for c in columns if c not in lower])
+    found = file_columns(columns, head["names"])
+    present = [c for c in columns if c in found]
+    report.add("requested/absent", [c for c in columns if c not in found])
+    report.add("requested/renamed", {c: found[c].lower() for c in present if found[c].lower() != c})
     frame = read_rand(path, columns=present)
     for column in present:
-        name = lower[column]
+        name = found[column]
         values = frame.values[column].to_numpy()
         codes = frame.codes[column].to_numpy()
         entry: dict[str, Any] = {

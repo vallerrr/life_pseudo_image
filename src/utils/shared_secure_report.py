@@ -30,7 +30,7 @@ from typing import Any, Iterator
 import numpy as np
 
 from utils import shared_paths as P
-from utils.shared_reproducibility import git_hash
+from utils.shared_reproducibility import git_dirty, git_hash
 
 MIN_CELL = 11
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
@@ -39,7 +39,8 @@ QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 class SecureReport:
     """An aggregate report, built section by section and written once."""
 
-    def __init__(self, name: str, source: str, out_dir: Path | None = None, min_cell: int = MIN_CELL) -> None:
+    def __init__(self, name: str, source: str, out_dir: Path | None = None, min_cell: int = MIN_CELL,
+                 data_file: Path | None = None) -> None:
         self.name, self.min_cell = name, min_cell
         self.out_dir = Path(out_dir) if out_dir is not None else P.SECURE_REPORT_DIR
         self.body: dict[str, Any] = {
@@ -47,8 +48,11 @@ class SecureReport:
             "source": source,
             "created": datetime.now().isoformat(timespec="seconds"),
             "git_hash": git_hash(),
+            "git_dirty": git_dirty(),
             "min_cell": min_cell,
         }
+        if data_file is not None:
+            self.body["data_file"] = data_file_stamp(Path(data_file))
 
     # --- what may go in ------------------------------------------------------
     def count(self, n: int) -> int | str:
@@ -98,6 +102,19 @@ class SecureReport:
         destination = self.out_dir / f"{self.name}_{stamp}.json"
         destination.write_text(json.dumps(self.body, indent=1, allow_nan=False))
         return destination
+
+
+def data_file_stamp(path: Path) -> dict[str, Any]:
+    """Which file a report was run on: its name and the file system's size and modification time.
+    Metadata only; nothing is read from the file. A missing file is recorded as missing."""
+    stamp: dict[str, Any] = {"name": path.name, "release": path.parent.name}
+    if path.exists():
+        stat = path.stat()
+        stamp.update(bytes=stat.st_size,
+                     modified=datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"))
+    else:
+        stamp["missing"] = True
+    return stamp
 
 
 def _plain(value: Any) -> Any:

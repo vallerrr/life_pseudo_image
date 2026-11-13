@@ -34,7 +34,7 @@ HRS_CHRONIC_CNN_CONFIG = SRC_DIR / "utils" / "data_analysis_04_hrs_chronic_cnn_c
 # --- data -----------------------------------------------------------------
 DATA_DIR = PROJECT_ROOT / "data"
 HRS_DIR = DATA_DIR / "hrs"  # source pull; immutable, never edited in place
-RAND_HRS_FILE = HRS_DIR / "randhrs1992_2022v1_STATA" / "randhrs1992_2022v1.dta"  # blind (D07)
+RAND_HRS_FILE = HRS_DIR / "randhrs1992_2022v2_STATA" / "randhrs1992_2022v2.dta"  # blind (D07); v1: --rand-file
 ANALYSIS_DATA_DIR = DATA_DIR / "analysis"
 DGP_DIAGNOSTICS_DATA_DIR = ANALYSIS_DATA_DIR / "dgp_diagnostics"
 # Model-input arrays, one .npz per (scenario, N, replicate); written by 00_data_creation

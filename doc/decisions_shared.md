@@ -1429,3 +1429,111 @@ so among losers a trajectory that predicts may be the disease's effect on BMI, n
 factor's. A gain-versus-loss contrast is read with that in mind; incident cases (future
 direction 5) would settle it. Self-reported BMI is noisy, and one bad wave can make a 3-unit
 swing, so a few changers are artefacts; the thirds of SD are less sensitive to one wave.
+
+## D45 — The v2 RAND file is the default; reports name their file; cancer in, hypertension out
+**Date:** 2026-11-09 · **Kind:** `data` · **Status:** `active` · **Scope:** `04` · **Builds on:** D22
+
+**Assumption.** RAND released `randhrs1992_2022v2`. Reports recorded the git hash but not the
+file read, so a v1 report could not be told from a v2 one. The user asked for one more outcome
+that is not strongly socially patterned, and later to drop hypertension (it cost the most).
+
+**Check.** The schema report on v2 (`01_hrs_schema_report_20261109_162642`): every requested
+column is present except `RAGENDER`, renamed `RASEX` with the same codes (1 male, 2 female).
+Value labels of `RABPLACE`, `RAFEDUC`, `RAMEDUC` were reworded, not recoded (foreign born,
+codes 11 and 13: 6,435 in v1, 6,500 in v2); v2 has fewer missing values. The canvas counts on
+both files (`04_hrs_chronic_cnn_counts_20261109_163744` v2, `_20261109_212217` v1) keep the
+same 38,262 people; v2 adds 21 / 13 / 1 diabetes / heart / cancer cases; death counts match.
+`test_v2_name_for_sex_reads_as_the_v1_name`.
+
+**Decision.** `RAND_HRS_FILE` is the v2 file; v1 is read with `--rand-file`. Every
+`SecureReport` records the data file's name, release folder, size and modification time
+(metadata only), and whether tracked code differed from the commit (`git_dirty`).
+`COLUMN_ALIASES` maps `ragender` to `rasex`, so one dictionary reads both files. Default
+outcomes: diabetes, heart problems, cancer (`RwCANCRE`, "ever had cancer or a malignant
+tumour, excluding minor skin cancer"), death; hypertension dropped.
+
+**Effect.** v1 reports stay as they are; ledger rows say which file they come from.
+**Caveat.** Cancer is the least socially patterned of the eight but pools sites with very
+different causes.
+
+## D46 — The canvas design: one age grid, every interview, "ever had" at the last one (tested, not adopted)
+**Date:** 2026-11-09 · **Kind:** `method` · **Status:** `tested — not adopted (D48)` · **Scope:** `04`
+
+**Assumption.** The status-age design (D23) keeps 12,011 of 44,255 people with an interview
+from 50. The user wanted everyone on one grid from 50 to 98+, unobserved cells grey, and, for
+recognition rather than prediction, every interview in the image.
+
+**Decision (as tested).** 25 two-year bins from 50, the last open; label "ever had" at the
+person's last interview that answered it; the image every interview from 50, that one
+included; two or more interviews; age at the label a static covariate; a `lightgbm_mask`
+benchmark (the observed/grey pattern and the statics, no values); AUC also within bands of
+label age; the CNN with dilations 1-2-4-8 (reach 31, D13); elastic net left out.
+`canvas_test` profile.
+
+**Result.** 38,262 people; diabetes, heart, cancer reach RNN 0.743 / 0.725 / 0.649, tying
+LightGBM summary (0.743 / 0.727 / 0.660); the grey pattern alone adds 0.008–0.016 over the
+statics; for heart and cancer the latest values do nearly as well as the history (ledger).
+
+**Why not adopted.** With the label interview in the image the task is mostly reading the
+current state; age at label inflates the static benchmark (heart: 0.674 overall, 0.55–0.60
+within age bands); and a death landmark design needs an outcome-dependent known-alive rule
+(survivors known only later: 10-y death 39.7% on every landmark vs 35.2% with full
+follow-up). The user chose the prediction design instead (D48). Code and profiles kept.
+
+## D47 — Image variants and a history-only time shuffle
+**Date:** 2026-11-10 · **Kind:** `method` · **Status:** `active` · **Scope:** `04` · **Builds on:** D38, D41
+
+**Assumption.** To ask whether the networks need the history at all, and whether its order
+matters once the latest interview is fixed: on the canvas, D38's per-person shuffle also
+moves the label interview, so it confounds "which values are current" with order.
+
+**Decision.** `image_variant` rewrites the image for every model before the folds (same
+people, labels and folds): `latest_only` keeps each row's latest observed value in its own
+bin; `drop_rows` removes rows. A `history` time-order arm shuffles each person's observed
+bins except the latest, which stays put; `benchmark_arms` names the arms the LightGBM
+benchmarks are refitted under, and `time_person - time_history` is reported. From v2 the
+default time-order arms are `person` and `history` (v1: `fixed` and `person`).
+
+**Result.** Canvas: without BMI diabetes falls 0.040–0.042 for every history model, networks
+still tie; the earlier waves' order costs ≤ 0.004 (RNN, diabetes), as much for LightGBM on
+cells as for the networks; no socioeconomic stratum differs beyond chance (10 of 84 at
+p < 0.05, mixed signs, all < 0.007). `canvas_latest` and `canvas_no_bmi_latest` not yet run.
+
+## D48 — The v2 analysis: a prediction design for death and new depression
+**Date:** 2026-11-13 · **Kind:** `method` · **Status:** `active` · **Scope:** `04` · **Amends:** D23, D25
+
+**Assumption.** If an image approach helps anywhere it is where the outcome comes after the
+image and depends on change: terminal decline before death, a new episode of depression. The
+user asked to test this on the original sample (status interview at 74–76), v1 first, and
+then to base the v2 analysis on it rather than on the canvas.
+
+**Check.** v1 counts (`04_hrs_chronic_cnn_counts_20261113_123321`), run
+(`_run_20261113_133233`) and comparisons (`_comparisons_20261113_163641`). Fixture tests for
+the label, the full-follow-up cut, the status interview in the image, and that a condition
+never sees it.
+
+**Decision.**
+* **Image.** For death and depression the status interview is in the image (13 bins, ages
+  50–76): their labels come after it. A condition, labelled "ever had" at that interview,
+  keeps D23's image (12 bins); the builder enforces it.
+* **Death.** Within 6 years of the status interview, and only status interviews at least 6
+  years before the last wave (by 2016), so every survivor can be seen alive at 6 years (D25's
+  known-alive rule otherwise loses recent survivors and keeps their deaths: v1 10-y death
+  48.9%; now 23.8%, unknown vital status 3,652 → 496).
+* **New depression.** CES-D (RwCESD, 0–8, waves 2+) under 4 at the status interview; the
+  label is CES-D ≥ 4 at the next wave's interview; people with earlier depression stay in;
+  the CES-D row stays in the image; anyone without a CES-D at the next wave (died, not
+  interviewed, proxy) is left out. The two-wave window is reported as counts only.
+* The v2 defaults: outcomes diabetes, heart, cancer, death, depression; every command builds
+  its data through `build_dataset`, so follow-ups share the design.
+
+**Result (v1).** Death 2,328 / 9,802, depression 710 / 7,986 (52% of cases vs 20% of controls
+depressed before). Networks tie (RNN − LightGBM summary −0.001 death, +0.002 depression). The
+history adds +0.012 (death) and +0.035 (depression) over the latest values, but shuffling the
+earlier waves costs ≤ 0.006 for any model; moving the status interview costs 0.024–0.039 for
+death, so recency matters and order does not (ledger). EG maps fail the randomisation check
+on this run (similarity 0.59–0.84); its maps are not read.
+
+**Caveat.** Depression is conditioned on surviving and self-reporting two years on. 710 cases
+leave about 570 per training fold, few for the networks (D32). v1 reports before this date use
+D23/D25 as written.

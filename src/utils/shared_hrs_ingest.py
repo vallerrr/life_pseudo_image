@@ -232,6 +232,25 @@ def _split_missing(column: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     return values, codes
 
 
+# A column RAND renamed between releases: our name -> the names it may have in a file, tried in
+# order. v2 (2026) renamed RAGENDER "R Gender" to RASEX "R Sex": same Tracker source, same codes
+# (1.Male 2.Female). The code keeps the v1 name, so either file reads the same.
+COLUMN_ALIASES = {"ragender": ("rasex",)}
+
+
+def file_columns(columns: list[str], file_names) -> dict[str, str]:
+    """Our column name -> the file's name for it (case-insensitive, through ``COLUMN_ALIASES``);
+    a column the file lacks under every name is left out."""
+    lower = {name.lower(): name for name in file_names}
+    found = {}
+    for column in columns:
+        for candidate in (column, *COLUMN_ALIASES.get(column, ())):
+            if candidate in lower:
+                found[column] = lower[candidate]
+                break
+    return found
+
+
 def read_rand(path: Path = P.RAND_HRS_FILE, columns: list[str] | None = None, chunksize: int = 2000) -> RandFrame:
     """Read ``columns`` of a RAND Stata file, matching names case-insensitively.
 
@@ -241,7 +260,7 @@ def read_rand(path: Path = P.RAND_HRS_FILE, columns: list[str] | None = None, ch
     """
     columns = columns or required_columns()
     with pd.read_stata(path, iterator=True) as reader:
-        actual = {name.lower(): name for name in reader.variable_labels()}
+        actual = file_columns(columns, reader.variable_labels())
     absent = [c for c in columns if c not in actual]
     if absent:
         raise HRSIngestError(f"{len(absent)} dictionary column(s) not in the file: {', '.join(absent)}")
@@ -409,7 +428,7 @@ def build_hrs_model_input(frame: RandFrame) -> ModelInput:
 
 def _channel_array(
     frame: RandFrame, bins: np.ndarray, in_window: np.ndarray, obs_time: np.ndarray,
-    channels: tuple[Channel, ...] | None = None,
+    channels: tuple[Channel, ...] | None = None, n_bins: int = N_BINS,
 ) -> tuple[np.ndarray, list[dict[str, int]], int]:
     """(n, C, T) values on the age grid, missing-code tallies, and stray values.
 
@@ -419,7 +438,7 @@ def _channel_array(
     """
     channels = channels or CHANNELS
     n = frame.n
-    X = np.full((n, len(channels), N_BINS), np.nan)
+    X = np.full((n, len(channels), n_bins), np.nan)
     code_counts: list[dict[str, int]] = []
     stray = 0
     rows = np.arange(n)

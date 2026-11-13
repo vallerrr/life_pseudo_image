@@ -3,13 +3,13 @@
 *Overwritten in place — this file holds only what is true now. History lives in
 [`decisions_shared.md`](decisions_shared.md).*
 
-**As of:** 2026-11-03 · **Stage:** DGP built and self-checking; the pseudo-image CNN
+**As of:** 2026-11-13 · **Stage:** DGP built and self-checking; the pseudo-image CNN
 pipeline (analysis 02) built and smoke-tested. No study model run has been made. Work has
 moved to HRS (2026-10-25): the HRS outcome models (CNN and RNN, chronic conditions and death) with activation maps (analysis 04) and
 the run-and-report protocol (D22) are built and tested on the fixture. Real runs through D34 are in
 (ledger). The networks tie with LightGBM everywhere tested; D35 found no pathway in the EG maps
 beyond the sign of BMI, and D36 (the same without BMI) only a socioeconomic gradient
-(ledger). D37 repeats the main run at ages 66–68, 70–72 and 78–80: the tie holds at every age, longer images do not favour the networks, and the networks fall behind only on death, the CNN most (ledger). D41: BMI's contribution is its level averaged over waves; its order in time adds nothing for any model, and D44 finds the same among people whose BMI changed by 3+ kg/m². D38–D40: timing is worth at most ~0.01 AUC (death only), and the networks add nothing to a stack of the benchmarks (ledger). D42–D43: among people with a socioeconomic shock, the socioeconomic rows add nothing beyond the statics and other rows, so their order cannot matter (ledger). Individual maps say how much of the risk pattern a case carries, not which route. Open: what the
+(ledger). D37 repeats the main run at ages 66–68, 70–72 and 78–80: the tie holds at every age, longer images do not favour the networks, and the networks fall behind only on death, the CNN most (ledger). D41: BMI's contribution is its level averaged over waves; its order in time adds nothing for any model, and D44 finds the same among people whose BMI changed by 3+ kg/m². D38–D40: timing is worth at most ~0.01 AUC (death only), and the networks add nothing to a stack of the benchmarks (ledger). D42–D43: among people with a socioeconomic shock, the socioeconomic rows add nothing beyond the statics and other rows, so their order cannot matter (ledger). Individual maps say how much of the risk pattern a case carries, not which route. 2026-11-09 to 11-13 (D45–D48): RAND v2 is the default file; a one-grid canvas design with every interview (38,262 people, D46) gave the same tie and was not adopted; the order of earlier waves is worth ≤ 0.004 AUC there and, in a prediction design built for it (death within 6 years, new depression; D48), ≤ 0.006, while recency and the history's levels do matter (ledger). The v2 analysis uses D48 (question 22). Open: what the
 paper claims (question 12).
 
 ---
@@ -40,9 +40,9 @@ paper claims (question 12).
 | D20 | HRS seams: wave-8 life satisfaction rescaled, vigorous activity binarised at wave 7 | `data` |
 | D21 | HRS `S`: birth year, sex; frailty unmeasured (NaN) | `method` |
 | D22 | Blind sources return as aggregate JSON reports run by the user; cells < 11 suppressed | `data` |
-| D23 | HRS binary task: chronic condition at an interview at age A, image ages 50 to A; Grad-CAM + EG maps | `method` |
+| D23 | HRS binary task: chronic condition at an interview at age A, image ages 50 to A; Grad-CAM + EG maps (amended by D48) | `method` |
 | D24 | An RNN (bidirectional GRU over bins) joins the CNN on the same image, folds and EG maps | `method` |
-| D25 | Death within 10 years of the age-A interview as a binary outcome; unknown vital status excluded | `method` |
+| D25 | Death within 10 years of the age-A interview as a binary outcome; unknown vital status excluded (amended by D48) | `method` |
 | D26 | Extended HRS dictionary: the Yan (2026) factors RAND carries — 29 image rows in 5 domains, 11 static covariates | `data` |
 | D27 | Married/partnered row added (30 rows); financial strain read from waves 8, 10–16 | `data` |
 | D28 | The average life image: per-cell peer-standardised means for cases and controls, cells < 11 null | `method` |
@@ -62,11 +62,16 @@ paper claims (question 12).
 | D42 | Socioeconomic order: the seven socioeconomic rows removed / at the person mean / shuffled together; gaps also within thirds of socioeconomic change and six events (wealth or income fall, left work, Medicaid, poverty, home loss); `ses_order` profile, all outcomes; strata also on D38 | `method` |
 | D43 | D42 run on changers only: the sample cut to people with a socioeconomic shock (wealth or income fall, Medicaid, poverty, home loss) before the folds; every arm fitted on them; `comparisons.population` | `method` |
 | D44 | D41's BMI arms on BMI changers only (a gain or loss of 3+ kg/m² between waves); strata by BMI change; diabetes, hypertension; `bmi_changers` profile | `method` |
+| D45 | RAND v2 is the default file (v1 by `--rand-file`); reports record the data file and `git_dirty`; `RASEX` read as `RAGENDER`; cancer in, hypertension out | `data` |
+| D46 | Canvas design (one grid from 50, every interview, "ever had" at the last one, grey-pattern benchmark): tested, not adopted | `method` |
+| D47 | Image variants (latest value only, rows dropped) and a `history` time shuffle that keeps the latest wave in place; v2 time-order arms `person`, `history` | `method` |
+| D48 | v2 analysis: status interview in the image for death and new depression; death within 6 y, full follow-up only; new depression = CES-D 4+ at the next wave among those under 4 | `method` |
 
 ## 2. Ledger
 
 Every figure the project currently treats as established. Rows are replaced, never
-appended to. All figures below are `N = 10,000`, `replicate = 0`, `master_seed = 20260724`.
+appended to. Simulation figures are `N = 10,000`, `replicate = 0`, `master_seed = 20260724`.
+HRS rows dated before 2026-11-09 come from the v1 file with the D23/D25 design; later rows name their file and design.
 
 | quantity | value | set by | as of |
 |---|---|---|---|
@@ -77,7 +82,7 @@ appended to. All figures below are `N = 10,000`, `replicate = 0`, `master_seed =
 | realized attrition, range over scenarios | 0.2969–0.3030 (target 0.30) | D03 | 2026-08-29 |
 | missing cell fraction, range over scenarios | 0.4549–0.4565 | D02 | 2026-08-29 |
 | generation time per scenario at N = 10,000 | 1.25–1.51 s | — | 2026-08-29 |
-| unit tests passing (all suites) | 84 / 84 | D08, D09, D18, D22–D44 | 2026-11-02 |
+| unit tests passing (all suites) | 105 / 105 | D08, D09, D18, D22–D48 | 2026-11-13 |
 | true-hazard ceiling, `critical_period`, AUC at bin 20 / C-index / interval NLL | 0.710 / 0.659 / 0.110 | D08 | 2026-10-14 |
 | cohort + sex alone (true coefficients), `critical_period`, AUC at bin 20 | 0.599 | D08 | 2026-10-14 |
 | CNN `study` shard time on Apple GPU, N = 2k / 5k / 10k / 20k (fold 0, upper bound) | 49 / 124 / 211 / 498 s | D09 | 2026-10-14 |
@@ -89,6 +94,7 @@ appended to. All figures below are `N = 10,000`, `replicate = 0`, `master_seed =
 | declared sources | 2 — `simulation` (`open`), `hrs` (`blind`, provisional) | D07 | 2026-08-29 |
 | HRS dictionary | 12 / 12 channels mapped; real schema matches it (341 / 341 columns) | D15 | 2026-10-25 |
 | HRS RAND file | 45,234 people, 19,880 columns; interview end years up to 2023 | D22 | 2026-10-25 |
+| HRS RAND v2 vs v1 | every requested column present except `RAGENDER` → `RASEX` (same codes); `RABPLACE` / `RAFEDUC` / `RAMEDUC` labels reworded, not recoded (foreign born 6,435 v1 / 6,500 v2); fewer missing values in v2; canvas counts identical in people (38,262), cases +21 / +13 / +1 diabetes / heart / cancer, death counts equal (`01_hrs_schema_report_20261109_162642`, `04_hrs_chronic_cnn_counts_20261109_163744`, `_212217`) | D45 | 2026-11-09 |
 | HRS analysis 04 **extended** (30 rows, 11 statics), ages 74–76, AUC: static / summary logistic / boosting / CNN / RNN | diabetes 0.646 / 0.738 / 0.739 / 0.748 / 0.750 · hypertension 0.634 / 0.668 / 0.679 / 0.686 / 0.691 · heart 0.596 / 0.644 / 0.620 / 0.643 / 0.646 · 10-y death 0.637 / 0.724 / 0.726 / 0.723 / 0.733 | D26, D27 | 2026-10-26 |
 | HRS analysis 04 with benchmarks (D29), extended set, ages 74–76, AUC — best benchmark vs CNN / RNN | diabetes LightGBM-summary 0.748 vs 0.748 / 0.750 · hypertension elastic net 0.688 vs 0.686 / 0.691 · heart summary ridge 0.648 vs 0.643 / 0.646 · 10-y death LightGBM-cells 0.736 vs 0.723 / 0.733; LightGBM summary minus snapshot +0.018 / +0.004 / +0.001 / +0.005 | D29 | 2026-10-26 |
 | HRS kernel experiment (D30), diabetes 74–76, 15 CNN arms, AUC | all arms 0.745–0.749 (best mix_stacked 0.749, k4x5 0.748); fold-to-fold SD 0.006–0.010; no arm beats the RNN (0.750) on average; label-shuffle Grad-CAM mass high for mix_parallel 0.53, mix_two_view 0.36 | D30 | 2026-10-27 |
@@ -112,6 +118,13 @@ appended to. All figures below are `N = 10,000`, `replicate = 0`, `master_seed =
 | HRS stacking (D40), ages 74–76, AUC gap: all five stacked minus LightGBM summary / minus the three benchmarks stacked; networks stacked minus benchmarks stacked | diabetes +0.006 ±0.003 / +0.002 ±0.002; −0.000 · hypertension +0.005 ±0.003 / +0.001 ±0.003; +0.000 · heart +0.008 ±0.006 / +0.002 ±0.003; −0.000 · death +0.006 ±0.003 / +0.001 ±0.001; −0.004; stacking gains ~0.005–0.008 over the best single model, nearly all from stacking the benchmarks; adding the networks adds +0.001–0.002 (none clear of zero; diabetes p = 0.054); networks carry 0.24–0.42 of the five-model stack's total weight (least for death) | D40 | 2026-11-03 |
 | HRS BMI trajectory among BMI changers (D44), ages 74–76, 5,499 of 12,011 with a 3+ kg/m² gain or loss (diabetes 1,819 cases, hypertension 4,007), AUC full row / removed / latest wave / person mean / shuffled | diabetes: cnn 0.714 / 0.660 / 0.667 / 0.715 / 0.715 · rnn 0.724 / 0.668 / 0.691 / 0.721 / 0.721 · lightgbm_summary 0.722 / 0.662 / 0.695 / 0.720 / 0.721 · lightgbm_cells 0.714 / 0.659 / 0.685 / 0.711 / 0.711 · hypertension: cnn 0.645 / 0.609 / 0.624 / 0.644 / 0.639 · rnn 0.654 / 0.616 / 0.639 / 0.650 / 0.650 · lightgbm_summary 0.652 / 0.611 / 0.640 / 0.649 / 0.648 · lightgbm_cells 0.650 / 0.617 / 0.643 / 0.652 / 0.650; the latest wave loses more than in the full sample (diabetes −0.027 to −0.047, recovering 13–56% of BMI's value vs 59–71%); person mean and shuffled within −0.006 to +0.002, none clear of zero; within changers, no gap differs between top and bottom thirds of BMI SD or between gainers, losers and the rest (5 of 144 contrasts p < 0.05, about 7 expected); the most variable third is the least predictable for diabetes (RNN 0.735 → 0.689) (`04_hrs_chronic_cnn_comparisons_20261102_232523`) | D44 | 2026-11-03 |
 | HRS socioeconomic order among people with a socioeconomic shock (D42–D43), ages 74–76, 7,132 of 12,011 (death 4,043 of 8,359), AUC gap to the original: seven socioeconomic rows removed / at the person mean / shuffled together | every gap within −0.004 to +0.003 for CNN, RNN, LightGBM summary and cells on all four outcomes; 47 of 48 intervals include zero (the exception: LightGBM cells on hypertension, shuffled +0.001); removing the rows costs nothing measurable (−0.004 to +0.003), so their information is redundant with the statics (education, parents' education, occupation) and the other 23 rows, and the order test has nothing to act on; within the shock group, gaps do not differ between top and bottom thirds of change or between each event and the rest: 19 of 448 contrasts p < 0.05 (about 22 expected), no consistent sign; shock groups: wealth fall 4,289, income fall 5,433, Medicaid entry 1,202, poverty entry 1,842, home loss 1,342 (diabetes sample) (`04_hrs_chronic_cnn_comparisons_20261103_155826`) | D42, D43 | 2026-11-03 |
+| HRS canvas counts (D46), v2: one grid from 50, "ever had" at the last interview, 2+ interviews | 44,255 with an interview from 50, 38,262 with 2+; cases diabetes 11,376 (29.7%), heart 13,610 (35.6%), cancer 7,895 (20.6%); 10-y death on every landmark 39.7% with 33% unknown vs 35.2% with 9% unknown under full follow-up (`04_hrs_chronic_cnn_counts_20261109_163744`) | D46 | 2026-11-09 |
+| HRS canvas test (D46), v2, AUC RNN / CNN / LightGBM summary / snapshot / grey pattern only / static | diabetes 0.743 / 0.739 / 0.743 / 0.718 / 0.640 / 0.625 · heart 0.725 / 0.723 / 0.727 / 0.720 / 0.683 / 0.674 · cancer 0.649 / 0.643 / 0.660 / 0.656 / 0.640 / 0.624; RNN − LightGBM summary +0.000 / −0.001 / −0.010 (cancer, every fold); summary − snapshot +0.025 / +0.007 / +0.003; within age bands heart static 0.55–0.60, RNN 0.73 at 50–60 to 0.59 at 90+; top \|EG\| rows: BMI (diabetes, 0.15–0.16), sleep problems and depressive symptoms (heart), none dominant (cancer) (`04_hrs_chronic_cnn_run_20261109_204201`, `_20261110_040818`) | D46 | 2026-11-10 |
+| HRS canvas, diabetes without BMI (D47), v2, AUC LightGBM summary / RNN / CNN / snapshot / static | 0.703 / 0.701 / 0.698 / 0.688 / 0.625; loss from removing BMI −0.040 to −0.042 for every history model, −0.030 snapshot; RNN − LightGBM summary −0.002, CNN −0.006 (every fold); summary − snapshot +0.015 (+0.025 with BMI); top \|EG\| rows activity, drinking, conscientiousness, none over 0.10 (`04_hrs_chronic_cnn_run_20261110_163829`) | D47 | 2026-11-10 |
+| HRS canvas time order (D47), v2, AUC gap to the original, earlier waves shuffled with the latest kept (`history`), paired 95% | CNN / RNN / LightGBM cells: diabetes −0.002 / −0.004 [−0.007, −0.001] / −0.003 [−0.005, −0.001] · heart −0.001 [−0.002, −0.000] / −0.001 / −0.001 · cancer +0.002 / −0.001 / −0.002; all waves shuffled (`person`) adds ≤ 0.002 for the networks (LightGBM summary, which uses the latest value, −0.008 on cancer); strata: 10 of 84 contrasts p < 0.05, mixed signs, all < 0.007 (`04_hrs_chronic_cnn_comparisons_20261111_230402`) | D47 | 2026-11-12 |
+| HRS prediction design (D48), v1, counts | death within 6 y, status interview by 2016: 2,328 / 9,802 (23.8%), 1,713 dropped as too late, 496 vital status unknown · new depression: 710 / 7,986 (8.9%); 1,484 depressed at 74–76, 1,704 without a CES-D at the next wave (died, not interviewed, proxy, last wave); earlier depression in 52% of cases vs 20% of controls; a two-wave window would give 1,158 / 6,767 (`04_hrs_chronic_cnn_counts_20261113_123321`) | D48 | 2026-11-13 |
+| HRS prediction design (D48), v1, AUC LightGBM cells / summary / RNN / logistic summary / CNN / snapshot / static | death 0.723 / 0.722 / 0.721 / 0.717 / 0.712 / 0.710 / 0.591 · depression 0.802 / 0.803 / 0.806 / 0.807 / 0.800 / 0.768 / 0.641; RNN − LightGBM summary −0.001 / +0.002; CNN −0.010 / −0.004; summary − snapshot +0.012 / +0.035; fold SD of AUC ~0.006–0.012 death, ~0.02 depression; EG maps fail the randomisation check (similarity 0.59–0.84), not read (`04_hrs_chronic_cnn_run_20261113_133233`) | D48 | 2026-11-13 |
+| HRS prediction design time order (D48, D47), v1, AUC gap to the original, `history` / `person`, paired 95% | death: CNN −0.006 / −0.024 · RNN −0.003 [−0.006, −0.001] / −0.026 · LightGBM summary +0.001 / −0.025 · cells +0.001 / −0.039 · depression: CNN −0.004 / −0.007 · RNN −0.003 / −0.010 · summary +0.001 / −0.005 · cells −0.004 / −0.006; the earlier waves' order is worth ≤ 0.006, the status interview's place 0.024–0.039 for death (`04_hrs_chronic_cnn_comparisons_20261113_163641`) | D47, D48 | 2026-11-13 |
 | HRS analysis 04 sample, ages 74–76 | 12,011 kept per condition (diabetes 2,964, hypertension 7,536, heart 3,717 cases); death 8,359 kept, 4,090 died | D23, D25 | 2026-10-25 |
 | HRS analysis 04, ages 74–76, AUC (5-fold mean): static / summary logistic / boosting / CNN / RNN | diabetes 0.604 / 0.732 / 0.738 / 0.747 / 0.746 · hypertension 0.609 / 0.661 / 0.668 / 0.683 / 0.683 · heart 0.573 / 0.612 / 0.591 / 0.611 / 0.613 · 10-y death 0.609 / 0.711 / 0.715 / 0.719 / 0.724 | D23–D25 | 2026-10-25 |
 | HRS status bin 13 (ages 74–76), cases / kept | hypertension 7,536 / 12,011 · heart 3,717 · diabetes 2,964 · 10-y death 4,090 / 8,359 | D23, D25 | 2026-10-25 |
@@ -151,7 +164,7 @@ A result that contradicts a row here is reporting a bug until proven otherwise.
    Settled before a second model is fitted to the same data.
 9. **Which condition and age for the HRS task?** Settled by the user's `counts` report
    (`04_hrs_chronic_cnn.py counts`): pick status bins with enough cases and controls.
-   The config defaults to diabetes, hypertension, heart disease and 10-year death at ages 74–76.
+   The config defaults (D45, D48, for v2) to diabetes, heart disease, cancer, death within 6 years and new depression at ages 74–76.
 10. *(closed 2026-10-25)* The schema report (`01_hrs_schema_report_20261025_163735`)
    matches the dictionary: all 341 columns present, lowercase; wave-8 life satisfaction
    tops out at 6 (D20); chronic stress runs 0–8. The real file carries item codes the
@@ -197,6 +210,27 @@ A result that contradicts a row here is reporting a bug until proven otherwise.
    image only, the statics only, and both; (B4) a stacked CNN + RNN + LightGBM ensemble from out-of-fold predictions;
    (B5) EG row shares compared across outcomes; (B6) calibration and decision curves. B2–B6 need new code.
 
+20. *(closed 2026-11-10)* Does one grid with every person (the canvas, D46) change the picture? No: 3.2× the
+   people, the same tie with LightGBM on diabetes, heart and cancer; the label interview carries most of the signal,
+   and the order of earlier waves ≤ 0.004 AUC (D47). Not adopted. Ledger.
+21. *(closed 2026-11-13)* Does order matter where theory says it should (death, new depression; D48)? No: the
+   history's levels help (+0.012, +0.035 over the latest values) and the latest wave's place matters, but shuffling
+   the earlier waves costs ≤ 0.006 for any model, and the networks tie. Open: a timing test after named events
+   (widowhood, leaving work) and a simulation with a known timing effect, to show the method finds order when it is
+   there. Ledger.
+22. **The v2 rerun (D45, D48).** Every v1 result is re-run on the v2 file under the D48 design, steps in order, each
+   one's report read before the next; hours scaled from the v1 reports (about 12,000 people per task, 5 outcomes):
+   0. `make test` (0.1 h). 1. `make hrs-schema` (done 2026-11-09: matches but for `RASEX`). 2. `make hrs-counts`:
+   compare with the v1 D48 counts before anything else (<0.1 h). 3. `make hrs-images` (<0.1 h). 4. `make hrs-run`,
+   the reference for every later step: AUC close to the v1 ledger, or a data change is the cause (~5 h).
+   5. `make hrs-comparisons` (time order `person` / `history`, inputs, stacking; ~12 h), `make hrs-row-trajectory`
+   (now also CES-D for depression; ~10 h), `make hrs-bmi-trajectory` (~3 h), `make hrs-ages` (~8 h).
+   6. `make -k hrs-outcomes` and `hrs-stability` (stability, subgroups, pathways now with depression; ~25 h).
+   7. `make hrs-bmi-changers`, `make hrs-ses-order` (~14 h). 8. `make hrs-learning-curve` (~7 h). 9. last, as they
+   re-check nulls: `hrs-scaling`, `hrs-outcomes-scaling`, `hrs-kernels` (~13 h). About 100 h of machine time. v1
+   reports stay; ledger rows are marked by file. The canvas profiles (D46, D47) are not part of it;
+   `canvas_latest` and `canvas_no_bmi_latest` (D47) were built but not run.
+
 ## 4. Possible extensions
 
 *Not planned work: directions for the manuscript's discussion, recorded 2026-10-31. Each
@@ -227,7 +261,8 @@ a masked transformer over the same grid would serve as well.*
    the network-minus-benchmark gap with an interval. Repeat the curve within strata of
    observed bins (sparse vs dense people): if the networks gain faster among the sparse,
    that supports the missingness argument directly.
-5. **Incident cases.** D23 keeps prevalent cases and values recorded after diagnosis.
+5. **Incident cases.** *(partly taken up by D48's new depression, an incident outcome among people free of it at
+   the status interview.)* D23 keeps prevalent cases and values recorded after diagnosis.
    Restricting to incident cases, or cutting the image at the first report, would separate
    risk factors from the disease reshaping them. That matters for any trajectory reading
    (D41's caveat).

@@ -474,6 +474,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         predictions, out["benchmarks"], out["seconds"]["benchmarks"] = fit_benchmarks(data, train, test, config, seed, inner)
         for name, p in predictions.items():
             out["metrics"][name] = classification_metrics(y_test, p)
+    else:
+        predictions = {}
 
     # The same explained people and Expected Gradients baselines for every network.
     att = config["attribution"]
@@ -489,7 +491,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         hyper, inner_scores = tune(data, train, network, config, net_seed)
         model, scaler, epochs = _fit_network(data, train, network, hyper, config, net_seed + 1)
         image, static_t, _ = tensors(data, test, scaler)
-        out["metrics"][network] = classification_metrics(y_test, predict(model, image, static_t))
+        predictions[network] = predict(model, image, static_t)
+        out["metrics"][network] = classification_metrics(y_test, predictions[network])
         out[network] = {"hyperparameters": hyper, "best_epoch": epochs, "inner_scores": inner_scores}
         if scaler.image.method != "cell_z":  # per-channel; min and max are one person's values and stay local (D22)
             out[network]["image_scaling"] = {"method": scaler.image.method, **{
@@ -535,7 +538,26 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
             shuffled_model, _, _ = _fit_network(data, train, network, hyper, config, net_seed + 6, y_override=shuffled)
             compare("label_random", shuffled_model)
         out["seconds"][f"{network}_maps"] = time.perf_counter() - start
+    if data.label_age is not None:  # the canvas test: does a model beat age within an age band?
+        out["auc_by_age"] = auc_by_age(y_test, data.label_age[test], predictions)
     return out
+
+
+def auc_by_age(y: np.ndarray, age: np.ndarray, predictions: dict[str, np.ndarray]) -> dict[str, Any]:
+    """AUC of each model inside each age band of the label (``AGE_BANDS``); a band with fewer than
+    ``MIN_CELL`` cases or controls is left out, so its head counts are not reported either."""
+    from utils.shared_hrs_chronic import AGE_BANDS, _band_name
+    from utils.shared_secure_report import MIN_CELL
+
+    table = {}
+    for lo, hi in AGE_BANDS:
+        inside = (age >= lo) & (age < (np.inf if hi is None else hi))
+        cases = int(y[inside].sum())
+        if cases < MIN_CELL or int(inside.sum()) - cases < MIN_CELL:
+            continue
+        table[_band_name(lo, hi)] = {"n": int(inside.sum()), "cases": cases,
+                                     **{m: float(roc_auc_score(y[inside], p[inside])) for m, p in predictions.items()}}
+    return table
 
 
 # --- the figure ---------------------------------------------------------------------------

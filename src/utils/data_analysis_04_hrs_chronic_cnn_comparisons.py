@@ -89,18 +89,22 @@ STACKABLE_BENCHMARKS = ("logistic_summary", "lightgbm_summary", "lightgbm_cells"
 
 # --- transformed datasets ---------------------------------------------------------------------------
 def time_shuffled(data: ChronicDataset, how: str, rng: np.random.Generator) -> ChronicDataset:
-    """``data`` with its age axis shuffled: ``fixed`` (one order for all) or ``person`` (observed bins, per person)."""
+    """``data`` with its age axis shuffled: ``fixed`` (one order for all), ``person`` (observed bins, per
+    person) or ``history`` (as ``person``, but the person's latest observed bin stays where it is, so
+    only the order of the earlier waves is lost: on the canvas design that bin is the label interview)."""
     n, _, K = data.X.shape
     if how == "fixed":
         order = np.broadcast_to(rng.permutation(K), (n, K))
-    elif how == "person":
+    elif how in ("person", "history"):
         seen = data.M.any(axis=1)  # (n, K): bins with any observation
         order = np.tile(np.arange(K), (n, 1))
         for i in range(n):
             bins = np.flatnonzero(seen[i])
+            if how == "history":
+                bins = bins[:-1]
             order[i, bins] = rng.permutation(bins)
     else:
-        raise ValueError(f"time shuffle must be 'fixed' or 'person', got {how!r}")
+        raise ValueError(f"time shuffle must be 'fixed', 'person' or 'history', got {how!r}")
     take = lambda a: np.take_along_axis(a, order[:, None, :], axis=2)  # noqa: E731
     M = take(data.M)
     return dataclasses.replace(data, X=take(data.X), M=M, Delta=_delta(M).astype(data.Delta.dtype))
@@ -328,7 +332,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
             start = time.perf_counter()
             shuffled = time_shuffled(data, how, np.random.default_rng(seed + 41 + k))
             p, out["hyperparameters"][f"time_{how}"] = _networks(shuffled, train, test, config, seed)
-            if how == "person" and spec["time_order"]["benchmarks"]:
+            if how in spec["time_order"].get("benchmark_arms", ["person"]) and spec["time_order"]["benchmarks"]:
                 p_b, _, _ = fit_benchmarks(shuffled, train, test, config, seed, inner,
                                            only=tuple(spec["time_order"]["benchmarks"]))
                 p.update(p_b)
@@ -410,6 +414,8 @@ def gap_pairs(keys: set[str], config: dict[str, Any]) -> dict[str, list[tuple[st
     for how in spec["time_order"]["arms"]:
         for m in [*networks, *spec["time_order"]["benchmarks"]]:
             pairs["time_order"].append((f"time_{how}/{m}", f"original/{m}"))
+    for m in [*networks, *spec["time_order"]["benchmarks"]]:  # what moving the latest wave adds to the loss
+        pairs["time_order"].append((f"time_person/{m}", f"time_history/{m}"))
     row_spec = spec["bmi_trajectory"]
     row_arms = row_spec["arms"]
     for m in [*networks, *row_spec["benchmarks"]]:

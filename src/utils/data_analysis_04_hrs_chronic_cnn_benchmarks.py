@@ -48,6 +48,11 @@ BENCHMARKS = (
     "lightgbm_summary",
     "lightgbm_cells",
 )
+# Run only when a profile lists them under `extra_benchmarks` (the canvas test).
+# ``lightgbm_mask``: which cells are observed, and the statics -- no values at all. On the
+# canvas the gray pattern shows when someone entered and when their history stops; this is
+# how far that alone goes.
+EXTRA_BENCHMARKS = ("lightgbm_mask",)
 # A cell observed by fewer training people than this is dropped from the cell-level
 # models: boosting cannot bin it, and nothing can be learnt from it.
 MIN_CELL_OBSERVERS = 20
@@ -99,6 +104,11 @@ def window_features(data: ChronicDataset, rows: np.ndarray, windows: list[list[i
 def cell_features(data: ChronicDataset, rows: np.ndarray) -> np.ndarray:
     """Every cell, NaN where unobserved, then the statics."""
     return np.column_stack([data.X[rows].reshape(len(rows), -1).astype(np.float64), static_features(data, rows)])
+
+
+def mask_features(data: ChronicDataset, rows: np.ndarray) -> np.ndarray:
+    """Every cell's observed (1) / gray (0) flag, then the statics: the pattern, not the values."""
+    return np.column_stack([data.M[rows].reshape(len(rows), -1).astype(np.float64), static_features(data, rows)])
 
 
 def _seen_columns(train: np.ndarray) -> np.ndarray:
@@ -158,7 +168,7 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
 
     ``inner`` holds (fit, validation) index pairs into ``train``, grouped by household.
     """
-    unknown = set(only or ()) - set(BENCHMARKS)
+    unknown = set(only or ()) - set(BENCHMARKS) - set(EXTRA_BENCHMARKS)
     if unknown:
         raise ValueError(f"unknown benchmark(s) {sorted(unknown)}; choose from {BENCHMARKS}")
     y = data.y[train]
@@ -166,8 +176,10 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
     tuning: dict[str, Any] = {}
     seconds: dict[str, float] = {}
 
+    skipped = set(config.get("skip_benchmarks", ()))
+
     def timed(name: str, fit_predict) -> None:
-        if only is not None and name not in only:
+        if (only is not None and name not in only) or name in skipped:
             return
         start = time.perf_counter()
         predictions[name] = fit_predict()
@@ -221,4 +233,10 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
     timed("lightgbm_snapshot", lightgbm_on("lightgbm_snapshot", snapshot_features))
     timed("lightgbm_summary", lightgbm_on("lightgbm_summary", summary_features))
     timed("lightgbm_cells", lightgbm_on("lightgbm_cells", cell_features))
+    if "lightgbm_mask" in config.get("extra_benchmarks", ()):
+        def mask_fit_predict() -> np.ndarray:  # every mask column is 0/1, so none is dropped as unseen
+            model, best, scores = tune_lightgbm(mask_features(data, train), y, inner, config, seed)
+            tuning["lightgbm_mask"] = {"best": best, "grid": scores}
+            return model.predict_proba(mask_features(data, test))[:, 1]
+        timed("lightgbm_mask", mask_fit_predict)
     return predictions, tuning, seconds

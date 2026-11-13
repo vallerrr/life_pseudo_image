@@ -45,7 +45,7 @@ def main() -> None:
         names = [stem.format(w=w) for w in ALL_WAVES] if "{w}" in stem else [stem]
         columns += [c.lower() for c in names if c.lower() not in columns]
 
-    report = SecureReport(NOTEBOOK, source="hrs", out_dir=args.report_dir)
+    report = SecureReport(NOTEBOOK, source="hrs", out_dir=args.report_dir, data_file=args.rand_file)
     with guarded(report, debug=args.debug):
         schema_report(args.rand_file, columns, report)
 

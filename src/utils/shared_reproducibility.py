@@ -33,3 +33,16 @@ def git_hash(project_root: Path | None = None) -> str:
         check=False,
     )
     return result.stdout.strip() or "unknown"
+
+
+def git_dirty(project_root: Path | None = None) -> bool | None:
+    """Whether tracked files differ from ``HEAD`` (so ``git_hash`` alone does not name the code), or
+    ``None`` outside a repository. Untracked files are ignored."""
+    result = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=project_root or P.PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return bool(result.stdout.strip()) if result.returncode == 0 else None

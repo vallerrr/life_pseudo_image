@@ -5,10 +5,17 @@
 # proves the plumbing on the fixture in a minute and its numbers mean nothing.
 
 # Outcomes, from shared_hrs_chronic.OUTCOMES: the conditions hibpe diabe cancre lunge
-# hearte stroke psyche arthre, and death (within death_horizon_years of the status
-# interview, D25). One set of models per outcome.
-conditions: [diabe, hibpe, hearte, death]
-death_horizon_years: 10
+# hearte stroke psyche arthre ("ever had" at the status interview, D23), death (within
+# death_horizon_years of it, D25/D48) and depression (CES-D 4+ at the next wave among
+# people under 4 at it, D48). One set of models per outcome. Hypertension dropped and
+# cancer added 2026-11-09 (D45); depression added and death moved to 6 years with full
+# follow-up 2026-11-13 (D48), the design of the v2 analysis.
+conditions: [diabe, hearte, cancre, death, depression]
+death_horizon_years: 6        # v1 reports: 10, without full follow-up (D25)
+death_full_follow_up: true    # only status interviews at least the horizon before the last wave (D48)
+# The status interview is IN the image for death and depression, whose labels come after it
+# (13 bins, ages 50-76); never for a condition, labelled at it (D48). v1 reports: out (D23).
+image_through_status: true
 # Image rows and static covariates (shared_hrs_variables, D26). `extended` is every
 # Yan (2026) risk factor RAND carries, plus married/partnered: 30 rows in five
 # domains, 11 static covariates (D26, D27).
@@ -19,6 +26,11 @@ static_set: extended
 # is ages 74-76 and the image is bins 1-12, ages 50-74. Choose it from `counts`.
 status_bin: 13
 counts_bins: [6, 18]          # `counts` reports every status bin in this range
+# `counts` also reports the canvas design (one age grid from 50, no shared status age):
+# conditions "ever had" at the last interview, death within each horizon of a landmark.
+canvas_counts:
+  conditions: [diabe, hearte, cancre]
+  death_horizons: [4, 6, 10]
 
 outer_folds: 5
 inner_folds: 3
@@ -115,8 +127,12 @@ pathways:
 comparisons:
   parts: [time_order, inputs, ensemble]
   time_order:                 # D38
-    arms: [fixed, person]     # fixed: one bin order for everyone; person: each person's observed bins shuffled
-    benchmarks: [lightgbm_summary, lightgbm_cells]   # also refitted under the person shuffle
+    # person: each person's observed bins shuffled; history: the same with the latest observed
+    # bin kept in place, so only the order of the earlier waves is lost (D47); fixed: one bin
+    # order for everyone (v1 reports, D38; nothing found).
+    arms: [person, history]
+    benchmarks: [lightgbm_summary, lightgbm_cells]   # also refitted under the arms in benchmark_arms
+    benchmark_arms: [person, history]
   bmi_trajectory:             # D41: run with the `bmi_trajectory` profile, not by default
     row: bmi
     arms: [none, single, level, shuffled]   # removed / latest value only / person mean, no shape / values out of order
@@ -300,14 +316,56 @@ profiles:
     attribution: {n_explain: 100000, n_baselines: 50, n_samples: 32}
     pathways: {drop_rows: [bmi]}
   # D41: is it BMI's trajectory or its level? The BMI row rewritten four ways, networks and
-  # LightGBM refitted against the original fits on the run's folds. Diabetes and hypertension,
+  # LightGBM refitted against the original fits on the run's folds. Diabetes (hypertension dropped 2026-11-09),
   # where BMI is the dominant row (D35). `comparisons` command.
   bmi_trajectory:
-    conditions: [diabe, hibpe]
+    conditions: [diabe]
     networks:
       cnn: *cnn_default
       rnn: *rnn_default
     comparisons: {parts: [bmi_trajectory]}
+  # D41's four arms on each other outcome's top |EG| row at ages 74-76 (2026-10-26 run, both
+  # networks): depressive symptoms for heart disease; vigorous activity and current smoking,
+  # nearly tied, for 10-year death. One row per profile, as the part rewrites one row.
+  # `comparisons` command; `make hrs-row-trajectory`.
+  row_trajectory_heart:
+    conditions: [hearte]
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
+    comparisons:
+      parts: [bmi_trajectory]
+      bmi_trajectory: {row: depressive_symptoms, arms: [none, single, level, shuffled],
+                       benchmarks: [lightgbm_summary, lightgbm_cells]}
+  row_trajectory_death_activity:
+    conditions: [death]
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
+    comparisons:
+      parts: [bmi_trajectory]
+      bmi_trajectory: {row: vigorous_activity, arms: [none, single, level, shuffled],
+                       benchmarks: [lightgbm_summary, lightgbm_cells]}
+  row_trajectory_death_smoking:
+    conditions: [death]
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
+    comparisons:
+      parts: [bmi_trajectory]
+      bmi_trajectory: {row: smoking, arms: [none, single, level, shuffled],
+                       benchmarks: [lightgbm_summary, lightgbm_cells]}
+  # The same on new depression's dominant row (D48, ~27% of |EG| on v1): is the CES-D history's
+  # value its level (ever depressed, the mean) or its shape? History added +0.035 AUC there.
+  row_trajectory_depression:
+    conditions: [depression]
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
+    comparisons:
+      parts: [bmi_trajectory]
+      bmi_trajectory: {row: depressive_symptoms, arms: [none, single, level, shuffled],
+                       benchmarks: [lightgbm_summary, lightgbm_cells]}
   # D42-D43: does the order of socioeconomic change matter for people who went through a
   # socioeconomic shock? Only they are kept (any of the events named in `population`); the
   # socioeconomic rows are removed, held at each person's mean, or shuffled in time together,
@@ -322,7 +380,7 @@ profiles:
   # D44: the D41 BMI arms on people whose BMI changed (a gain or a loss of 3+ kg/m2 between
   # any two waves), every arm fitted on them alone; strata by BMI change in place of D42's.
   bmi_changers:
-    conditions: [diabe, hibpe]
+    conditions: [diabe]
     networks:
       cnn: *cnn_default
       rnn: *rnn_default
@@ -336,3 +394,70 @@ profiles:
         events:               # a later value 3+ kg/m2 above / below an earlier one (about 8-9 kg at 1.70 m)
           bmi_gain: {row: bmi, rise: 3.0}
           bmi_loss: {row: bmi, fall: 3.0}
+  # A test of the canvas design (2026-11-09; D46, tested and not adopted): one age grid from 50 to 98+ (25
+  # bins) for everyone, gray where unobserved; diabetes "ever had" at each person's last
+  # interview, the image EVERY interview from 50, that one included (recognition, not
+  # prediction); two or more interviews from 50; age at that interview is a static covariate. Adds lightgbm_mask (the
+  # observed/gray pattern and the statics, no values) and AUC by age band of the label; leaves
+  # out elastic_net_cells (slowest, for now). `run` command; the main run's benchmarks otherwise.
+  canvas_test: &canvas_test
+    design: canvas
+    conditions: [diabe]
+    extra_benchmarks: [lightgbm_mask]
+    skip_benchmarks: [elastic_net_cells]
+    networks:
+      cnn:
+        architecture:         # the default 4x5 CNN with one more dilation: reach 31 bins, so all 25 are in view (D13)
+          kernels: [[4, 5]]
+          dilations: [1, 2, 4, 8]
+          hidden: 32
+          causal: false
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      rnn: *rnn_default
+  # Two more canvas tests (2026-11-10, D47). `image_variant` rewrites the image for
+  # every model, same people, labels and folds as canvas_test, so each fold pairs with that run.
+  # latest_only: each row keeps only its latest observed value, in its own age bin (does the
+  # history add anything?). drop_rows: rows taken out of the image (is diabetes recognisable
+  # without BMI?). `run` command.
+  canvas_latest:
+    <<: *canvas_test
+    conditions: [diabe, hearte, cancre]
+    image_variant: {latest_only: true}
+  canvas_no_bmi:
+    <<: *canvas_test
+    image_variant: {drop_rows: [bmi]}
+  canvas_no_bmi_latest:
+    <<: *canvas_test
+    image_variant: {drop_rows: [bmi], latest_only: true}
+  # D38's time shuffles on the canvas (2026-11-10, D47). On the canvas the
+  # latest wave is the label interview, so `person` also hides which values are current;
+  # `history` shuffles only the earlier waves and keeps the latest in place, which is the test
+  # of whether the order of the history matters. The originals are refitted in the same report;
+  # D42's strata (socioeconomic change and events) come along at no cost. `comparisons` command.
+  canvas_time_order:
+    <<: *canvas_test
+    conditions: [diabe, hearte, cancre]
+    comparisons:
+      parts: [time_order]
+      time_order:
+        arms: [person, history]
+        benchmarks: [lightgbm_summary, lightgbm_cells]
+        benchmark_arms: [person, history]
+  # The prediction test run on the v1 file (--rand-file) on 2026-11-13 that became D48 and the
+  # defaults above: death within 6 years with full follow-up and new depression, the status
+  # interview in the image; `counts` (with the two-wave window and earlier depression as counts
+  # only), `run`, and `comparisons` (person and history shuffles). Kept to reproduce those reports.
+  prediction_test:
+    conditions: [death, depression]
+    status_bin: 13
+    death_horizon_years: 6
+    death_full_follow_up: true
+    image_through_status: true
+    prediction_counts: true
+    skip_benchmarks: [elastic_net_cells]
+    comparisons:
+      parts: [time_order]
+      time_order:
+        arms: [person, history]
+        benchmarks: [lightgbm_summary, lightgbm_cells]
+        benchmark_arms: [person, history]
