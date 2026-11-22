@@ -1,0 +1,94 @@
+# Analysis 05: BCS70 outcomes, the analysis-04 models on the sweep-age life image (D49).
+# Every key not set here comes from data_analysis_04_hrs_chronic_cnn_config.yaml (networks,
+# benchmarks, training, attribution, sanity, folds, image scaling), so the two analyses fit
+# the same models the same way. A profile below overrides both.
+
+# Tasks (shared_bcs70_tasks.TASKS): health and social outcomes, each after its image.
+tasks: [obese_46, diabetes_46, hypertension_46, malaise_new_51, disabled_51, degree_34, not_working_51, benefits_51]
+static_set: [female, birth_class, mother_age, mother_left_school, maternal_smoking, birthweight, gestation]
+
+# The manual life-course benchmark's windows, in years of age: childhood, young adult, midlife.
+benchmarks:
+  windows: [[0, 17], [17, 35], [35, 60]]
+
+# The kernels reach the whole image either way: at most 10 sweep columns (0-46).
+
+# `comparisons` command (D51): analysis 04's time-order / inputs / ensemble parts on the run's
+# folds, plus the childhood-timing tests (data_analysis_05_bcs70_cnn_comparisons). Keys not set
+# here (time_order arms, inputs, ensemble) come from analysis 04; strata, ses_order, childhood
+# and lifecourse replace theirs whole.
+comparisons:
+  tasks: [degree_34, malaise_new_51, obese_46]
+  parts: [time_order, inputs, ensemble, lifecourse]
+  strata:                     # time-order gaps within groups set from the original image (D42)
+    parts: [time_order]
+    rows: &ses_rows [social_class, owner_occupier, benefits]   # in every task's image
+    quantiles: 3
+    events:                   # parents' class in childhood, own class from 26
+      class_fall: {row: social_class, fall: 1}
+      home_loss: {row: owner_occupier, fall: 1}
+      benefit_entry: {row: benefits, rise: 1}
+  ses_order:                  # not run by default; rows named so analysis 04's HRS rows never apply
+    rows: *ses_rows
+    arms: [none, level, shuffled]
+    benchmarks: [lightgbm_summary, lightgbm_cells]
+  childhood:                  # the `childhood` profile: childhood socioeconomic rows rewritten
+    rows: *ses_rows           # class at 0/5/10/16, tenure at 5/10, benefits at 10
+    until: 16
+    arms: [none, level, shuffled]
+    single_ages: true         # also only_<age> for each childhood sweep in the image
+    benchmarks: [logistic_summary, lightgbm_summary, lightgbm_cells]
+  lifecourse:                 # structured life course on parents' class at 0/5/10/16 (cheap)
+    row: social_class
+    disadvantaged: [0]        # manual / routine or not working
+    drop_statics: [birth_class]   # class at 0 is a hypothesis term here
+
+profiles:
+  full: {}
+  # D51: childhood rows rewritten (7 arms with the single ages; about 3x the run per task).
+  childhood:
+    comparisons: {parts: [childhood, lifecourse]}
+  # D52: the same arms on the other childhood rows, each group alone: cognition (z-scores at
+  # 5/10/16: none, level, shuffled, only_5/10/16) and BMI (10/16: none, level, shuffled, only_10/16).
+  # 11 arms per fold, about 8 h for the three tasks.
+  childhood_rows:
+    comparisons:
+      parts: [childhood]
+      childhood:
+        groups: {cognition: [cognition], bmi: [bmi]}
+        until: 16
+        arms: [none, level, shuffled]
+        single_ages: true
+        benchmarks: [logistic_summary, lightgbm_summary, lightgbm_cells]
+  # The fixture: two tasks, two folds, tiny networks. `--data-root tests/fixtures/bcs70_fixture`.
+  smoke:
+    tasks: [obese_46, degree_34]
+    comparisons:
+      tasks: [degree_34]
+      parts: [time_order, inputs, ensemble, childhood, lifecourse]
+      childhood:              # the socioeconomic group under its old prefix, plus the D52 groups
+        groups: {child: [social_class, owner_occupier, benefits], cognition: [cognition], bmi: [bmi]}
+        until: 16
+        arms: [none, level, shuffled]
+        single_ages: true
+        benchmarks: [logistic_summary, lightgbm_summary, lightgbm_cells]
+    outer_folds: 2
+    inner_folds: 2
+    networks:
+      cnn:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 8, causal: false}
+        grid: {width: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
+      rnn:
+        architecture: {layers: 1, bidirectional: true}
+        grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
+    training: {batch_size: 256, max_epochs: 4, patience: 2, early_stop_fraction: 0.2}
+    attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}
+    benchmarks:
+      windows: [[0, 17], [17, 35], [35, 60]]
+      logistic_Cs: 3
+      elastic_net: {Cs: 2, l1_ratios: [0.5], max_iter: 200}
+      lightgbm:
+        grid: {num_leaves: [15], learning_rate: [0.1], min_child_samples: [20]}
+        fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0}
+        max_estimators: 50
+        early_stopping_rounds: 10

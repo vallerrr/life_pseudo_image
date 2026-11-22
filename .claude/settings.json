@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/data/hrs/**/*.dta)",
+      "Read(/data/analysis/hrs/**)",
+      "Read(/data/bcs70/**/*.dta)",
+      "Read(/data/analysis/bcs70/**)",
+      "Read(//Users/valler/Python/life_pseudo_image/data/bcs70/**/*.dta)",
+      "Read(//Users/valler/Python/life_pseudo_image/data/analysis/bcs70/**)"
+    ]
+  }
+}

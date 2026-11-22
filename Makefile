@@ -1,4 +1,4 @@
-.PHONY: all dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-prediction-counts hrs-prediction-test clean
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-prediction-counts hrs-prediction-test clean
 
 PYTHON ?= python
 
@@ -33,6 +33,33 @@ cnn-architecture:
 ## Analysis 03: the bounds a correctly specified model sets (prediction and attribution).
 oracle:
 	$(PYTHON) src/data_analysis/03_oracle_checks.py
+
+## BCS70 (D49: blind). The fixture is synthetic, written from the codebooks; the smoke run
+## uses it. schema, counts and run read the real files: for the user to run, in that order,
+## each writing one aggregate report under output/reports/blind/ (D22).
+bcs70-fixture:
+	$(PYTHON) tests/fixtures/bcs70_fixture.py
+
+bcs70-smoke: bcs70-fixture
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py run --profile smoke --data-root tests/fixtures/bcs70_fixture
+
+bcs70-schema:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py schema
+
+bcs70-counts:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py counts
+
+bcs70-run:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py run
+
+bcs70-comparisons:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons
+
+bcs70-childhood:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood
+
+bcs70-childhood-rows:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood_rows
 
 ## HRS (D07: blind). The fixture is synthetic, written from the codebook; the real
 ## ingest (shared_hrs_ingest.ingest_rand) is run by a human and has no target.

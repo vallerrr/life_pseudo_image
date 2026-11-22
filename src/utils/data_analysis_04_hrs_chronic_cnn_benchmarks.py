@@ -92,7 +92,8 @@ def window_features(data: ChronicDataset, rows: np.ndarray, windows: list[list[i
     """Per row: the mean over each age window ``[lo, hi)`` that the image reaches."""
     X, M = data.X[rows].astype(np.float64), data.M[rows]
     K = X.shape[2]
-    starts = 50 + 2 * np.arange(K)  # age at the start of each bin (life image clock)
+    # Age at the start of each bin: the HRS life-image clock, or the dataset's own (BCS70 sweeps).
+    starts = np.asarray(data.bin_ages) if data.bin_ages is not None else 50 + 2 * np.arange(K)
     blocks = []
     for lo, hi in windows:
         inside = np.flatnonzero((starts >= lo) & (starts < hi))

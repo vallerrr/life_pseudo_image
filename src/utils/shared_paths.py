@@ -35,6 +35,8 @@ HRS_CHRONIC_CNN_CONFIG = SRC_DIR / "utils" / "data_analysis_04_hrs_chronic_cnn_c
 DATA_DIR = PROJECT_ROOT / "data"
 HRS_DIR = DATA_DIR / "hrs"  # source pull; immutable, never edited in place
 RAND_HRS_FILE = HRS_DIR / "randhrs1992_2022v2_STATA" / "randhrs1992_2022v2.dta"  # blind (D07); v1: --rand-file
+# BCS70 source pull: one UKDA-<SN>-stata/ directory per study; blind (D49), immutable.
+BCS70_DIR = DATA_DIR / "bcs70"
 ANALYSIS_DATA_DIR = DATA_DIR / "analysis"
 DGP_DIAGNOSTICS_DATA_DIR = ANALYSIS_DATA_DIR / "dgp_diagnostics"
 # Model-input arrays, one .npz per (scenario, N, replicate); written by 00_data_creation
@@ -45,6 +47,8 @@ ORACLE_CHECKS_DATA_DIR = ANALYSIS_DATA_DIR / "oracle_checks"
 # HRS model input, written by shared_hrs_ingest. Derived from a blind source, so blind
 # itself (conventions §7).
 HRS_MODEL_INPUT_DIR = ANALYSIS_DATA_DIR / "hrs"
+# BCS70 model input; blind as its source (D49).
+BCS70_MODEL_INPUT_DIR = ANALYSIS_DATA_DIR / "bcs70"
 
 # --- output ---------------------------------------------------------------
 OUTPUT_DIR = PROJECT_ROOT / "output"
@@ -79,6 +83,7 @@ _WRITABLE_DIRS = (
     HRS_CHRONIC_CNN_FIGURE_DIR,
     ORACLE_CHECKS_DATA_DIR,
     HRS_MODEL_INPUT_DIR,
+    BCS70_MODEL_INPUT_DIR,
     SECURE_REPORT_DIR,
     LOG_DIR,
     MPL_CACHE_DIR,

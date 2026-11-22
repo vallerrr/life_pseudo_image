@@ -1,0 +1,144 @@
+"""BCS70 comparisons: the childhood rewrites, the life-course designs and the command, on the fixture (D51)."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from fixtures import bcs70_fixture as fx
+from utils.data_analysis_05_bcs70_cnn_comparisons import (
+    childhood_arms,
+    childhood_groups,
+    childhood_bins,
+    childhood_variant,
+    hypotheses,
+    lifecourse_indicators,
+)
+from utils.shared_bcs70_tasks import TASKS, build_task_dataset
+from utils.shared_bcs70_variables import build_table
+
+ROOT = Path(__file__).resolve().parents[1]
+ROWS = ["social_class", "owner_occupier", "benefits"]
+SPEC = {"rows": ROWS, "until": 16, "arms": ["none", "level", "shuffled"], "single_ages": True}
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    root = tmp_path_factory.mktemp("bcs70_comparisons")
+    fx.write_fixture(root)
+    return root, build_task_dataset(build_table(root), TASKS["obese_46"])
+
+
+def _parts(d):
+    child = childhood_bins(d, 16)
+    adult = np.setdiff1d(np.arange(d.X.shape[2]), child)
+    c = [d.channel_names.index(r) for r in ROWS]
+    other = [i for i in range(d.X.shape[1]) if i not in c]
+    return child, adult, c, other
+
+
+def _same(a, b):
+    return np.array_equal(np.nan_to_num(a, nan=-999), np.nan_to_num(b, nan=-999))
+
+
+def test_arms_cover_every_childhood_sweep(data):
+    _, d = data
+    assert childhood_arms(d, SPEC) == ["none", "level", "shuffled", "only_0", "only_5", "only_10", "only_16"]
+
+
+@pytest.mark.parametrize("how", ["none", "level", "shuffled", "only_0", "only_5", "only_10", "only_16"])
+def test_only_childhood_cells_of_the_rows_change(data, how):
+    _, d = data
+    child, adult, c, other = _parts(d)
+    v = childhood_variant(d, ROWS, how, 16, np.random.default_rng(0))
+    assert _same(v.X[:, :, adult], d.X[:, :, adult]) and np.array_equal(v.M[:, :, adult], d.M[:, :, adult])
+    assert _same(v.X[:, other], d.X[:, other]) and np.array_equal(v.M[:, other], d.M[:, other])
+    assert np.array_equal(v.M, np.isfinite(v.X))
+    assert (v.Delta[v.M] == 0).all()
+
+
+def test_groups_and_their_arms(data):
+    _, d = data
+    groups = {**SPEC, "groups": {"cognition": ["cognition"], "bmi": ["bmi"]}}
+    assert childhood_groups(SPEC) == {"child": ROWS}
+    assert childhood_groups(groups) == {"cognition": ["cognition"], "bmi": ["bmi"]}
+    assert childhood_arms(d, groups, ["cognition"]) == ["none", "level", "shuffled", "only_5", "only_10", "only_16"]
+    assert childhood_arms(d, groups, ["bmi"]) == ["none", "level", "shuffled", "only_10", "only_16"]
+
+
+@pytest.mark.parametrize("row", ["cognition", "bmi"])
+def test_a_group_rewrites_only_its_own_row(data, row):
+    _, d = data
+    child = childhood_bins(d, 16)
+    r = d.channel_names.index(row)
+    other = [i for i in range(d.X.shape[1]) if i != r]
+    for how in ("none", "level", "shuffled", "only_10"):
+        v = childhood_variant(d, [row], how, 16, np.random.default_rng(2))
+        assert _same(v.X[:, other], d.X[:, other]) and np.array_equal(v.M[:, other], d.M[:, other])
+        assert np.array_equal(v.M, np.isfinite(v.X))
+    assert not childhood_variant(d, [row], "none", 16, np.random.default_rng(0)).M[:, r, child].any()
+
+
+def test_none_and_only(data):
+    _, d = data
+    child, _, c, _ = _parts(d)
+    assert not childhood_variant(d, ROWS, "none", 16, np.random.default_rng(0)).M[:, c][:, :, child].any()
+    v = childhood_variant(d, ROWS, "only_10", 16, np.random.default_rng(0))
+    ages = np.asarray(d.bin_ages)[child]
+    sub = v.M[:, c][:, :, child]
+    assert not sub[:, :, ages != 10].any()
+    assert np.array_equal(sub[:, :, ages == 10], d.M[:, c][:, :, child][:, :, ages == 10])
+
+
+def test_level_keeps_pattern_and_mean(data):
+    _, d = data
+    child, _, c, _ = _parts(d)
+    v = childhood_variant(d, ROWS, "level", 16, np.random.default_rng(0))
+    a, b = d.X[:, c][:, :, child], v.X[:, c][:, :, child]
+    assert np.array_equal(np.isfinite(a), np.isfinite(b))
+    with np.errstate(invalid="ignore"), pytest.warns(RuntimeWarning):
+        assert np.allclose(np.nanmean(a, axis=2), np.nanmean(b, axis=2), equal_nan=True)
+        assert np.nanmax(np.nanstd(b, axis=2)) < 1e-9
+
+
+def test_shuffle_keeps_each_persons_values_and_rows_aligned(data):
+    _, d = data
+    child, _, c, _ = _parts(d)
+    v = childhood_variant(d, ROWS, "shuffled", 16, np.random.default_rng(1))
+    a, b = d.X[:, c][:, :, child], v.X[:, c][:, :, child]
+    for i in range(len(a)):  # the same set of sweep columns, reordered
+        cols_a = sorted(map(tuple, np.nan_to_num(a[i].T, nan=-999)))
+        cols_b = sorted(map(tuple, np.nan_to_num(b[i].T, nan=-999)))
+        assert cols_a == cols_b
+    assert not _same(a, b)
+
+
+def test_lifecourse_designs(data):
+    _, d = data
+    ind, complete = lifecourse_indicators(d, {"row": "social_class", "disadvantaged": [0]})
+    assert ind.shape == (d.n, 4) and complete.any() and not complete.all()
+    assert set(np.unique(ind[complete])) <= {0.0, 1.0}
+    h = hypotheses(ind[complete])
+    assert h["null"].shape[1] == 0 and h["saturated"].shape[1] == 4 and h["mobility"].shape[1] == 3
+    assert np.array_equal(h["accumulation"][:, 0], ind[complete].sum(axis=1))
+    assert (h["mobility"].sum(axis=1) <= 1).all()
+
+
+def test_comparisons_command_on_the_fixture(data, tmp_path):
+    root, _ = data
+    script = ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py"
+    done = subprocess.run([sys.executable, str(script), "comparisons", "--profile", "smoke", "--data-root", str(root),
+                           "--report-dir", str(tmp_path)], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-2000:]
+    report = json.loads(sorted(tmp_path.glob("05_bcs70_cnn_comparisons_*.json"))[-1].read_text())
+    assert "error" not in report, report.get("error")
+    summary = report["tasks"]["degree_34"]["summary"]
+    assert {"time_order", "inputs", "ensemble", "childhood"} <= set(summary["gaps"])
+    gaps = summary["gaps"]["childhood"]
+    assert "child_only_16/cnn - original/cnn" in gaps
+    assert "cognition_only_5/cnn - cognition_none/cnn" in gaps and "bmi_level/lightgbm_cells - original/lightgbm_cells" in gaps
+    assert not any(k.startswith(("bmi_only_0", "bmi_only_5")) for k in gaps)
+    assert "critical_0" in summary["lifecourse"]["against_saturated"]

@@ -1537,3 +1537,145 @@ on this run (similarity 0.59–0.84); its maps are not read.
 **Caveat.** Depression is conditioned on surviving and self-reporting two years on. 710 cases
 leave about 570 per training fold, few for the networks (D32). v1 reports before this date use
 D23/D25 as written.
+
+## D49 — BCS70 is a `blind` source, on a sweep-age clock
+**Date:** 2026-11-14 · **Kind:** `data` · **Status:** `active` · **Scope:** `data`
+
+**Assumption.** BCS70 follows one birth cohort from birth to 51. That is the long span with
+early life that HRS lacks (STATE §4.1). The owner asked that it stay blind, like HRS (D07, D22).
+The UKDS End User Licence limits access to authorised users.
+
+**Check.** Only documentation was read: readme and file-information files, the PDFs, and the
+UKDA data dictionaries (names, labels, codes, case counts). No `.dta` was opened. The local
+studies were checked against the UKDS and CLS catalogues: SN 2666 (birth), 3535 (16),
+8547 (46 main and biomedical), 9347 (51), 6943 (activity histories) and 5641 (response) are
+missing.
+
+**Decision.**
+* Declare `blind` in [`doc/data/bcs70.md`](data/bcs70.md). Paths go on the
+  `.claude/settings.json` deny list; `/data/bcs70/` is gitignored. Its derived data goes in
+  `P.BCS70_MODEL_INPUT_DIR` and is blind as well.
+* The time axis is age at the sweep: 0, 5, 10, 16, 26, 30, 34, 38, 42, 46, 51 (irregular bins,
+  for the mask and Δ planes, D09). The partnership and activity histories may add annual
+  rows from 16.
+* No dictionary, fixture or ingestion is written until the missing EUL studies are on disk.
+  No task is chosen until a counts report has been read (STATE question 23).
+
+**Caveat.** About 8.5–15k people per sweep, close to HRS's 12k per task. BCS70 tests span,
+not N. The licence clause is not quoted yet.
+
+## D50 — BCS70 dictionary, tasks and analysis 05 (the analysis-04 models)
+**Date:** 2026-11-20 · **Kind:** `method` · **Status:** `active` · **Scope:** `05` · **Amends:** D49
+
+**Assumption.** The user agreed the rows (2026-11-20) and asked for the HRS pipeline on BCS70.
+
+**Check.** Written from the UKDA data dictionaries and the CLS PDFs only, then tested on a
+synthetic fixture (`tests/fixtures/bcs70_fixture.py`). The fixture works out each expected
+recode from the raw codes on its own, and the tests compare it with the dictionary cell by cell
+(`tests/test_bcs70_variables.py`, `tests/test_bcs70_tasks.py`). The analysis-05 smoke run on the
+fixture completes (`make bcs70-smoke`).
+
+**Decision.**
+* **Dictionary** (`shared_bcs70_variables.py`): 12 rows on the 11 sweep ages. The rows are BMI,
+  own Malaise (share of items), parent Malaise, Rutter behaviour, cognition, current smoker,
+  social class (3 levels: parents' to 16, own after), owner-occupier, out-of-work or
+  means-tested benefit, highest NVQ, partner, and paid work. There are 7 birth statics and
+  8 outcome cells. Paid work, and own class at 26–42, come from the activity histories (SN 6943):
+  the spell covering each interview month. Column names are matched ignoring case, with "." read as "_".
+* **Seams kept explicit:**
+  * Age 30 uses positive missing codes.
+  * In `BD9PARTP` and `BD10PARTP`, −1 means "no partner", a real 0.
+  * Height and weight at 26 and 30 may be metric or imperial.
+  * Parent Malaise at 10 is a visual-analogue sum: a share of its 2,301 maximum.
+  * The benefit items differ by sweep: the age-38 item is broader, and 46 has none.
+  * `bd3ben` is not used (it includes child benefit).
+* **Tasks** (`shared_bcs70_tasks.py`). The label always follows the image. Everyone kept took
+  part in the label sweep, alive, with a known label. The tasks are:
+  * obesity, diabetes (HbA1c 48+ or diagnosed) and measured hypertension at 46, from 0–42;
+  * a new Malaise case at 51 among non-cases at 46, from 0–46;
+  * disability at 51, from 0–46;
+  * a degree by 34, from 0–16 only;
+  * not in paid work at 51 and benefits at 51, from 0–46.
+* **Models:** each task is an analysis-04 `ChronicDataset`, so `run_fold`, the benchmarks, the
+  CNN, the RNN and the maps are reused unchanged. `household` is the person (twins are not
+  grouped). Delta counts sweeps, as in HRS. The window benchmark reads `bin_ages`, with windows
+  0–17, 17–35 and 35–60.
+* **Config:** analysis 04's settings, then `data_analysis_05_bcs70_cnn_config.yaml`, then the profile.
+
+**Caveat.** Benefits and own class are not one instrument across sweeps. The dictionary does not
+yet use the activity histories at yearly resolution, the partnership histories (SN 6941) or
+non-response weights. A real-data column that differs from its codebook entry will show up in
+`schema` before anything is fitted.
+
+## D51 — BCS70 comparisons: time order, inputs, stacking, and childhood timing
+**Date:** 2026-11-21 · **Kind:** `method` · **Status:** `active` · **Scope:** `05` · **Amends:** D50
+
+**Assumption.** The main run (`05_bcs70_cnn_run_20261121_013546`) gives the HRS result: the
+networks tie the best benchmark on all 8 tasks. A tie does not say whether order matters,
+so the user asked for the HRS comparisons on BCS70 and a test of childhood timing (2026-11-21).
+
+**Check.** The new code is tested on the fixture (`tests/test_bcs70_comparisons.py`). The
+tests cover four things:
+* only the childhood cells of the named rows change;
+* `level` keeps each person's mean and observation pattern;
+* `shuffled` keeps each person's sweep columns and keeps the rows aligned;
+* the life-course designs are correct.
+
+The `comparisons` command also completes in the smoke profile.
+
+**Decision.** `05_bcs70_cnn.py comparisons` runs on the run's folds, seeds and grids
+(`data_analysis_05_bcs70_cnn_comparisons.py`). The default tasks are degree_34, malaise_new_51 and obese_46.
+* **Analysis 04 parts, unchanged:**
+  * `time_order`: `history` (earlier sweeps shuffled, latest kept, D47) and `person` (every
+    sweep shuffled); the LightGBMs are refitted under both.
+  * `inputs`: image only and statics only (D39).
+  * `ensemble`: stacks and averages (D40).
+  * `strata`: time-order gaps by thirds of change in class, tenure and benefits, and by the
+    events class fall, home loss and benefit entry (D42).
+* **Childhood rows rewritten** (`childhood` profile). Class (0/5/10/16), tenure (5/10) and
+  benefits (10) are rewritten at ages ≤ 16 only; adult cells stay as they were. The arms are
+  `none`, `level` (accumulation), `shuffled` (order lost) and `only_<age>` (a critical period
+  at that sweep). Each arm refits the CNN, the RNN, the summary logistic and both LightGBMs.
+* **Structured life course** (`lifecourse`; Mishra et al. 2009). Unpenalised logistic models
+  on parents' manual class at 0/5/10/16, among people seen at all four. Each model has the
+  statics without `birth_class` plus one hypothesis: critical at each age, early, late,
+  accumulation, mobility (3 paths between 0 and 16), saturated, or null. Each is scored on the
+  test fold, and by its training deviance and AIC above the saturated model.
+* **Config:** `strata`, `ses_order`, `childhood` and `lifecourse` replace analysis 04's whole,
+  so no HRS row names leak in.
+
+**Caveat.**
+* Shuffles move a value to a sweep where its row may never be measured (BMI to 0, say). That
+  is the point of the test, but the per-sweep scaling (`cell_z`) is then fitted on mixed sources.
+* The life-course test needs class at all four ages. Class at 16 is observed for 6,547 people,
+  so its sample is smaller than the task's. The report gives n and cases per fold.
+* `class_fall` mixes parents' class in childhood with own class as an adult.
+
+## D52 — BCS70 childhood timing on cognition and BMI
+
+**Date:** 2026-11-22. **Status:** active. **Builds on:** D51.
+
+**Why.** D51 found that childhood class helps predict a degree only through its childhood mean
+(`level` matched the original; `shuffled` lost nothing; no single age was enough). Class may be
+the wrong row to look for timing in. The life-course literature claims critical periods mostly
+for cognition (early test scores and later attainment) and for adiposity (BMI in late childhood
+and adult obesity).
+
+**Decision.**
+* `childhood.groups` (prefix → rows) runs D51's arms on each group alone; the rest of the image,
+  including the other childhood rows, stays as it was. `rows` alone keeps D51's socioeconomic test
+  under the prefix `child`, so D51's keys are unchanged.
+* `only_<age>` is made only for sweeps where the group is observed for someone: cognition
+  `only_5/10/16`; BMI `only_10/16` (no weight at 5, nothing at 0).
+* Profile `childhood_rows` (`make bcs70-childhood-rows`): groups `cognition` (z-scores at 5/10/16)
+  and `bmi` (10/16), same tasks, arms and benchmarks as D51; 11 arms per fold, about 8 h.
+* Reading: `level` ≈ original and every `only_a` short → accumulation; one `only_a` ≈ original
+  → that age carries it; `shuffled` short of `level` → order matters; `none` ≈ original → the
+  row adds nothing given the rest.
+
+**Caveat.**
+* Cognition is a different test at each age (EPVT, Edinburgh Reading, vocabulary), each a z-score
+  within its sweep: `level` averages tests, and `shuffled` moves a score to another test's sweep.
+* BMI has two childhood sweeps, so `shuffled` is a swap of 10 and 16 for people seen at both.
+  BMI at 16 is self-reported.
+* No structured life-course test for these rows: Mishra et al.'s encodings need a binary exposure.

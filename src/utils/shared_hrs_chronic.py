@@ -128,6 +128,7 @@ class ChronicDataset:
     status_bin: int
     report: dict[str, Any]  # raw counts: suppress through SecureReport before writing
     label_age: np.ndarray | None = None  # (n,) age in years at the label interview; canvas design only
+    bin_ages: np.ndarray | None = None  # (K,) age at each image column, when not the HRS clock (BCS70 sweeps, D49)
 
     @property
     def n(self) -> int:
