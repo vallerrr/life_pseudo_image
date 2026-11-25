@@ -972,6 +972,28 @@ def test_comparisons_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     assert len(list(style_dir.glob("comparisons_diabe_*"))) == len(module.load_style(module.NOTEBOOK)["formats"])
 
 
+def test_format_profile_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    """D53: the `format` profile, shrunk to seconds: the flat MLP and the records GRU on the HRS clock."""
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("format")
+    assert config["comparisons"]["parts"] == ["format"] and set(config["comparisons"]["format"]["networks"]) == {"flat", "records"}
+    smoke = module.load_config("smoke")
+    config["networks"] = smoke["networks"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "device", "benchmarks")})
+    for net in config["comparisons"]["format"]["networks"].values():
+        net["grid"] = {**net["grid"], "hidden": [8], "lr": [0.003], "dropout": [0.1]}
+    config["conditions"] = ["diabe"]
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.comparisons(args, config)
+    body = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_comparisons_*.json")).read_text())
+    gaps = body["conditions"]["diabe"]["summary"]["gaps"]["format"]
+    assert {"format/flat - original/cnn", "format/records - original/rnn",
+            "format/records - original/lightgbm_cells", "format/flat - original/logistic_summary"} <= set(gaps)
+
+
 def test_bmi_trajectory_profile_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     """D41: the `bmi_trajectory` profile, shrunk to seconds: only its part, gaps to the original and to no BMI."""
     spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")

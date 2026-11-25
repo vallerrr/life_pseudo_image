@@ -86,3 +86,12 @@ style:
       missing_color: "#A29C94"      # suppressed or never-asked cell, as in the 00 images
       diverging_cmap: "RdBu_r"      # differences and signed attributions, centred on 0
       separator_color: "#B4B0AA"
+
+    # Analysis 05: BCS70 on the analysis-04 models -- the average life image per task, sweeps as columns.
+    05_bcs70_cnn:
+      figsize_average: [15.0, 5.0]  # four panels in a row; at most 10 sweep columns each
+      savedir: "output/figures/data_analysis/05_bcs70_cnn"
+      share_cmap: "Blues"
+      missing_color: "#A29C94"
+      diverging_cmap: "RdBu_r"
+      separator_color: "#B4B0AA"

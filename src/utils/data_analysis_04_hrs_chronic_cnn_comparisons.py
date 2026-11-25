@@ -32,6 +32,12 @@ three experiments are set against them on the same test fold:
   ``none`` and ``level`` act on each row as in D41; ``shuffled`` moves the group's values and
   masks with one permutation per person, over the bins where any of them was observed, so the
   rows stay aligned with each other but not with age.
+* **Format (D53).** The same cells given to networks that do not read an image, each tuned on
+  its own grid like the image's networks (``format.networks``). ``flat``: every cell's value
+  and mask as one vector, an MLP (the wide table with missing indicators). ``records``: a GRU
+  over the person's observed bins only, each step the rows' values and masks with its age
+  and the gap since the last record (the long panel; empty bins are not steps). Scored as
+  ``format/<name>`` against ``format.references`` (the image's CNN and RNN, the benchmarks).
 * **Strata (D42).** Each arm of the parts in ``strata.parts`` is also scored within groups of
   the test fold, set from the original image: people with under two waves of the
   ``strata.rows`` (whom a shuffle cannot touch), thirds of a change score (each row's
@@ -391,6 +397,13 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
         score("average", {name: np.mean([original[m] for m in models], axis=0) for name, models in ens["averages"].items()})
         out["inner_metrics"] = {m: classification_metrics(y_train, p_inner[m]) for m in stacked}
         out["seconds"]["ensemble"] = time.perf_counter() - start
+
+    if "format" in parts:  # D53: the same information, not as an image
+        start = time.perf_counter()
+        p, out["hyperparameters"]["format"] = _networks(data, train, test, {**config, "networks": spec["format"]["networks"]},
+                                                        seed)
+        score("format", p)
+        out["seconds"]["format"] = time.perf_counter() - start
     return out
 
 
@@ -410,7 +423,10 @@ def gap_pairs(keys: set[str], config: dict[str, Any]) -> dict[str, list[tuple[st
     networks = list(config["networks"])
     spec = config["comparisons"]
     pairs: dict[str, list[tuple[str, str]]] = {"time_order": [], "bmi_trajectory": [], "ses_order": [], "inputs": [],
-                                               "ensemble": []}
+                                               "ensemble": [], "format": []}
+    if spec.get("format"):  # each other format against the image's networks and the benchmarks
+        for name in spec["format"]["networks"]:
+            pairs["format"] += [(f"format/{name}", ref) for ref in spec["format"]["references"]]
     for how in spec["time_order"]["arms"]:
         for m in [*networks, *spec["time_order"]["benchmarks"]]:
             pairs["time_order"].append((f"time_{how}/{m}", f"original/{m}"))
@@ -509,7 +525,8 @@ def summarise_strata(per_fold: list[dict[str, Any]], config: dict[str, Any], key
 PART_TITLES = {"time_order": "Time order shuffled minus original", "bmi_trajectory": "One row rewritten",
                "ses_order": "Socioeconomic rows rewritten",
                "inputs": "Inputs",
-               "ensemble": "Stacking and averages"}
+               "ensemble": "Stacking and averages",
+               "format": "Other formats minus the image"}
 
 
 def comparisons_figure(section: dict[str, Any], style: dict[str, Any]):

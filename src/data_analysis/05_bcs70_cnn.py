@@ -12,6 +12,9 @@ Run, in order (read each report before the next):
     python src/data_analysis/05_bcs70_cnn.py comparisons                       # time order, inputs, stacking, life course (D51)
     python src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood   # childhood rows rewritten (D51)
     python src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood_rows   # cognition, BMI timing (D52)
+    python src/data_analysis/05_bcs70_cnn.py comparisons --profile format           # flat MLP, records GRU vs the image (D53)
+    python src/data_analysis/05_bcs70_cnn.py images      # average life image of cases and controls per task (D28)
+    python src/data_analysis/05_bcs70_cnn.py figures --report output/reports/blind/05_bcs70_cnn_images_<stamp>.json
 Try it on the fixture first::
     python tests/fixtures/bcs70_fixture.py
     python src/data_analysis/05_bcs70_cnn.py run --profile smoke --data-root tests/fixtures/bcs70_fixture
@@ -38,7 +41,8 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import yaml  # noqa: E402
 
-from utils.data_analysis_04_hrs_chronic_cnn import MapTotals, household_folds, run_fold, seed_for  # noqa: E402
+from utils.data_analysis_04_hrs_chronic_cnn import (MapTotals, average_image_section, household_folds, run_fold,  # noqa: E402
+                                                    seed_for)
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
 from utils.shared_bcs70_tasks import TASKS, build_task_dataset  # noqa: E402
 from utils.shared_bcs70_variables import (FILES, ID, IMAGE_ROWS, OUTCOMES, SWEEP_AGES, BCS70Error, build_table,  # noqa: E402
@@ -47,7 +51,7 @@ from utils.shared_secure_report import SecureReport, guarded  # noqa: E402
 
 NOTEBOOK = "05_bcs70_cnn"
 CONFIG = P.SRC_DIR / "utils" / "data_analysis_05_bcs70_cnn_config.yaml"
-REPLACED = ("networks", "tasks", "static_set", "windows", "strata", "ses_order", "childhood", "lifecourse")
+REPLACED = ("networks", "tasks", "static_set", "windows", "strata", "ses_order", "childhood", "lifecourse", "format")
 
 
 def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -221,7 +225,7 @@ def comparisons(args, config: dict[str, Any]) -> None:
                 found = bcs70_comparisons_fold(data, fold, train, test, config)
                 per_fold.append(found)
                 aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items()
-                                 if k.split("/")[1] in ("cnn", "rnn", "saturated"))
+                                 if k.split("/")[1] in ("cnn", "rnn", "flat", "records", "saturated"))
                 print(f"{name} comparisons fold {fold}: {aucs}; {time.perf_counter() - fold_start:.0f} s", flush=True)
             summary = bcs70_summarise(per_fold, config)
             if "lifecourse" in summary:
@@ -233,17 +237,60 @@ def comparisons(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/seconds", time.perf_counter() - start)
 
 
+def images(args, config: dict[str, Any]) -> None:
+    """The average life image of cases and controls per task: peer-standardised means, thin cells null (D28)."""
+    tasks = args.tasks or config["tasks"]
+    report = SecureReport(f"{NOTEBOOK}_images", source="bcs70", out_dir=args.report_dir, data_file=_data_stamp(args.data_root))
+    report.add("config", {"tasks": tasks, "static_set": config["static_set"], "profile": config["profile"]})
+    with guarded(report, debug=args.debug):
+        table = build_table(args.data_root)
+        for name in tasks:
+            data = build_task_dataset(table, TASKS[name], tuple(config["static_set"]))
+            section = f"tasks/{name}"
+            report.add(f"{section}/dataset", dataset_section(report, data.report))
+            report.add(f"{section}/channel_names", list(data.channel_names))
+            report.add(f"{section}/channel_domains", list(data.channel_domains))
+            report.add(f"{section}/images", average_image_section(report, data))
+
+
+def figures(args) -> None:
+    """Draw an images report; reads only the aggregate JSON, so it needs no data."""
+    import json
+
+    from utils.data_analysis_04_hrs_chronic_cnn import average_image_figure
+    from utils.shared_style import load_style, savedir
+
+    body = json.loads(Path(args.report).read_text())
+    if not body["report"].endswith("_images"):
+        raise ValueError(f"figures draws an images report, got {body['report']!r}")
+    style = load_style(NOTEBOOK)
+    out = savedir(style)
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = Path(args.report).stem.rsplit("_", 2)[-2]
+    for name, section in body["tasks"].items():
+        fig = average_image_figure(section, section["channel_names"], style, section["channel_domains"])
+        for fmt in style["formats"]:
+            path = out / f"average_image_{name}_{stamp}.{fmt}"
+            fig.savefig(path)
+            print(f"wrote {P.relative(path)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("schema", "counts", "run", "comparisons"))
+    parser.add_argument("command", choices=("schema", "counts", "run", "comparisons", "images", "figures"))
+    parser.add_argument("--report", help="figures: the images report to draw")
     parser.add_argument("--profile", default="full")
     parser.add_argument("--data-root", type=Path, default=P.BCS70_DIR)
     parser.add_argument("--tasks", nargs="*", choices=list(TASKS))
     parser.add_argument("--report-dir", type=Path, default=None)
     parser.add_argument("--debug", action="store_true", help="print the traceback on failure (do not paste it)")
     args = parser.parse_args()
+    if args.command == "figures":
+        figures(args)
+        return
     config = load_config(args.profile)
-    {"schema": schema, "counts": counts, "run": run, "comparisons": comparisons}[args.command](args, config)
+    {"schema": schema, "counts": counts, "run": run, "comparisons": comparisons,
+     "images": images}[args.command](args, config)
 
 
 if __name__ == "__main__":

@@ -1679,3 +1679,40 @@ and adult obesity).
 * BMI has two childhood sweeps, so `shuffled` is a swap of 10 and 16 for people seen at both.
   BMI at 16 is self-reported.
 * No structured life-course test for these rows: Mishra et al.'s encodings need a binary exposure.
+
+## D53 — Is it the format? The same cells as a flat vector and as observed records
+
+**Date:** 2026-11-24. **Status:** active. **Builds on:** D24, D38, D51. **Scope:** `04`, `05`.
+
+**Why.** The paper's likely claim is the data format (question 12), not the networks. HRS already
+showed that the CNN does not use the image's layout: one fixed bin order for everyone costs ≤ 0.002
+AUC (D38), and 1×k kernels that cannot see row order match the 4×5 CNN (D30, D31). LightGBM on the
+cells, the flat table for trees, ties the networks. What is still untested is whether a *network*
+needs the grid: the same information, given to networks that do not read an image.
+
+**Decision.** A shared comparisons part `format` (analyses 04 and 05), its networks tuned on
+their own grids by inner-fold log loss, on the run's folds and seeds, as the CNN and RNN:
+* `flat`: every cell's standardised value and mask as one vector, a 2-layer MLP (64 units) and
+  the CNN's head with the statics. The wide table with missing indicators: no rows, ages or
+  adjacency. Delta is not an input (it is a function of the mask). Grid: lr × dropout (0.1, 0.3).
+* `records`: a GRU over the person's observed bins only (a bin where any row was observed); each
+  step is the rows' values and masks, the bin's age and the gap since the last record, both on a
+  0–1 scale over the image's span (BCS70: the sweep ages; HRS: equal bins). Empty bins are not
+  steps, so neither the whole-bin mask nor Delta is given. The long panel. Bidirectional as two
+  GRUs, each read at the last record (no packed sequences, for the Apple GPU). Grid as the RNN's.
+* Scored as `format/<name>` against `original/` CNN, RNN, LightGBM cells and summary, and the
+  summary logistic.
+* Profiles `format`: HRS every v2 outcome at its status age (`make hrs-format`); BCS70 all eight
+  tasks (`make bcs70-format`).
+* Reading: `flat` ≈ the image's networks → the grid adds nothing for a network, and the format's
+  value is not accuracy; `flat` clearly short → the grid is what lets a generic network reach the
+  tabular models. `records` ≈ the RNN → aligning on a fixed clock and marking empty bins adds
+  nothing over time-stamped records; `records` short → it does.
+
+**Check.** `test_records_never_read_empty_bins`: noise in the values and Delta of empty bins leaves
+the records GRU's output unchanged, and a change in observed values does not. The flat MLP ignores
+Delta. Both profiles run end to end on the fixtures. 156/156 tests.
+
+**Caveat.** The raw survey variables before the grid (the third format) are not in this test; in
+BCS70 that step is mostly missing-code cleaning and joining measures across sweeps, so `flat`
+stands close to it.

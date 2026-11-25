@@ -164,6 +164,16 @@ comparisons:
       all: [logistic_summary, lightgbm_summary, lightgbm_cells, cnn, rnn]
     references: [stack/benchmarks, original/lightgbm_summary, original/logistic_summary]
     C: 1.0
+  format:                     # D53: run with the `format` profile, not by default
+    networks:                 # four grid points each, as the CNN and RNN
+      flat:                   # every cell's value and mask as one vector, an MLP: the wide table
+        architecture: {type: flat, layers: 2, planes: [0, 1]}
+        grid: {hidden: [64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1, 0.3]}
+      records:                # a GRU over observed bins only, with age and gap: the long panel
+        architecture: {type: records, layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+    references: [original/cnn, original/rnn, original/lightgbm_cells, original/lightgbm_summary,
+                 original/logistic_summary]
 
 training:
   batch_size: 256
@@ -443,6 +453,14 @@ profiles:
         arms: [person, history]
         benchmarks: [lightgbm_summary, lightgbm_cells]
         benchmark_arms: [person, history]
+  # D53: is it the format? The same cells as a flat vector (MLP) and as observed records only
+  # (GRU), against the image's CNN and RNN and the benchmarks, on the run's folds; every v2
+  # outcome at its status age. `comparisons` command; `make hrs-format`.
+  format:
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
+    comparisons: {parts: [format]}
   # The prediction test run on the v1 file (--rand-file) on 2026-11-13 that became D48 and the
   # defaults above: death within 6 years with full follow-up and new depression, the status
   # interview in the image; `counts` (with the two-wave window and earlier depression as counts

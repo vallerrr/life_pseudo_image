@@ -192,6 +192,78 @@ class RecurrentClassifier(nn.Module):
         return self.head(torch.cat([summary, static], dim=1)).squeeze(1)
 
 
+# --- the same information in other formats (D53) ------------------------------------------
+def _head(n_in: int, hidden: int, dropout: float) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(n_in, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1))
+
+
+class FlatClassifier(nn.Module):
+    """The image's cells as one vector, an MLP: the wide table with missing indicators (D53).
+
+    ``planes`` picks the planes flattened (0 value, 1 mask, 2 Delta; default value and mask,
+    as a wide table carries them). Every cell is one input, so the network has no notion of
+    row, age or adjacency: what it finds, it finds without the grid.
+    """
+
+    def __init__(self, n_channels: int, n_bins: int, n_static: int, hidden: int, layers: int, dropout: float,
+                 planes=(0, 1)) -> None:
+        super().__init__()
+        self.planes = [int(p) for p in planes]
+        blocks, width = [], len(self.planes) * n_channels * n_bins
+        for _ in range(layers):
+            blocks += [nn.Linear(width, hidden), nn.ReLU(), nn.Dropout(dropout)]
+            width = hidden
+        self.body = nn.Sequential(*blocks)
+        self.head = _head(width + n_static, hidden, dropout)
+
+    def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
+        return self.head(torch.cat([self.body(image[:, self.planes].flatten(1)), static], dim=1)).squeeze(1)
+
+
+class RecordsClassifier(nn.Module):
+    """A GRU over the person's observed records only: the long panel, no grid (D53).
+
+    A record is a bin where any row was observed; its input is every row's standardised value
+    and mask (item missingness within the record) plus the record's age and the gap since the
+    previous record, both on a 0-1 scale over the image's span. Empty bins (not yet entered,
+    skipped, after the last interview) are not steps, so neither the mask of whole bins nor
+    Delta is given: the time stamps carry when. People with no record get one empty step.
+    Bidirectional as two GRUs, each read at the person's last record, so padding never
+    enters a state (packed sequences are avoided for the Apple GPU).
+    """
+
+    def __init__(self, n_channels: int, n_static: int, hidden: int, layers: int, dropout: float,
+                 bidirectional: bool, times) -> None:
+        super().__init__()
+        t = torch.as_tensor(np.asarray(times, dtype=np.float64), dtype=torch.float32)
+        self.register_buffer("times", (t - t.min()) / (t.max() - t.min()).clamp_min(1.0))
+        n_in = 2 * n_channels + 2
+        kwargs = dict(num_layers=layers, batch_first=True, dropout=dropout if layers > 1 else 0.0)
+        self.forward_gru = nn.GRU(n_in, hidden, **kwargs)
+        self.backward_gru = nn.GRU(n_in, hidden, **kwargs) if bidirectional else None
+        self.head = _head(hidden * (2 if bidirectional else 1) + n_static, hidden, dropout)
+
+    def _read(self, gru: nn.GRU, steps: torch.Tensor, seen: torch.Tensor, reverse: bool) -> torch.Tensor:
+        B, K, D = steps.shape
+        rank = torch.arange(K, device=steps.device)
+        order = ((~seen).long() * K + (K - 1 - rank if reverse else rank)).argsort(dim=1)  # observed first, in order
+        x = steps.gather(1, order[:, :, None].expand(B, K, D))
+        t = self.times[order]
+        gap = (t - torch.cat([t[:, :1], t[:, :-1]], dim=1)).abs()
+        out, _ = gru(torch.cat([x, t[:, :, None], gap[:, :, None]], dim=2))
+        last = (seen.sum(dim=1).clamp_min(1) - 1)[:, None, None].expand(B, 1, out.shape[2])
+        return out.gather(1, last).squeeze(1)
+
+    def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
+        values, mask = image[:, 0], image[:, 1]  # (B, C, K)
+        seen = mask.amax(dim=1) > 0  # (B, K): any row observed in the bin
+        steps = torch.cat([values, mask], dim=1).permute(0, 2, 1)  # (B, K, 2C)
+        summary = [self._read(self.forward_gru, steps, seen, reverse=False)]
+        if self.backward_gru is not None:
+            summary.append(self._read(self.backward_gru, steps, seen, reverse=True))
+        return self.head(torch.cat([*summary, static], dim=1)).squeeze(1)
+
+
 class KernelNet(nn.Module):
     """Convolution stages with any kernels, then the CNN's collapse and head (D30).
 
@@ -278,13 +350,22 @@ class KernelNet(nn.Module):
         return self.head_from(self.features(image), static)
 
 
-NETWORKS = ("cnn", "rnn", "kernel_cnn")
+NETWORKS = ("cnn", "rnn", "kernel_cnn", "flat", "records")
 
 
 def build_network(
     network: str, architecture: dict[str, Any], n_channels: int, n_bins: int, hyper: dict[str, Any], n_static: int = 2
 ) -> nn.Module:
     kind = architecture.get("type", network)  # a profile may name arms freely and give their type
+    if kind == "flat":
+        return FlatClassifier(n_channels, n_bins, n_static, hyper["hidden"], architecture.get("layers", 2),
+                              hyper["dropout"], architecture.get("planes", (0, 1)))
+    if kind == "records":
+        times = architecture.get("times", np.arange(n_bins))  # the bins' ages; equal steps on the HRS clock
+        if len(times) != n_bins:
+            raise ValueError(f"records: {len(times)} bin times for {n_bins} bins")
+        return RecordsClassifier(n_channels, n_static, hyper["hidden"], architecture.get("layers", 1), hyper["dropout"],
+                                 architecture.get("bidirectional", True), times)
     if kind == "rnn":
         return RecurrentClassifier(
             n_channels, n_static, hyper["hidden"], architecture["layers"], hyper["dropout"], architecture["bidirectional"]
@@ -433,9 +514,11 @@ def _fit_network(data: ChronicDataset, rows: np.ndarray, network: str, hyper: di
         lookup = dict(zip(rows, y_override))
         train_t = (*train_t[:2], torch.tensor([lookup[r] for r in fit_rows], dtype=torch.float32))
         stop_t = (*stop_t[:2], torch.tensor([lookup[r] for r in stop_rows], dtype=torch.float32))
+    architecture = config["networks"][network]["architecture"]
+    if architecture.get("type", network) == "records" and data.bin_ages is not None:  # BCS70: the sweeps' ages
+        architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
     model, epochs, _ = fit_classifier(
-        train_t, stop_t, network, config["networks"][network]["architecture"], hyper, config["training"], seed,
-        resolve_device(config["device"]),
+        train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]),
     )
     return model, scaler, epochs
 
@@ -662,15 +745,38 @@ def observed_share(count: np.ndarray, n: int, min_cell: int) -> np.ndarray:
     return np.where(count >= min_cell, count / max(n, 1), np.nan)
 
 
+def average_image_section(report: Any, data: ChronicDataset) -> dict[str, Any]:
+    """The report's ``images`` block for one outcome: group means through ``report.mean_map`` (D28)."""
+    totals = average_image(data, report.min_cell)
+    means = {group: np.array(report.mean_map(totals[f"{group}/total"], totals[f"{group}/count"]), dtype=float)
+             for group in ("cases", "controls", "all")}
+    return {
+        "min_cell": report.min_cell,
+        "cases": means["cases"],
+        "controls": means["controls"],
+        "difference": means["cases"] - means["controls"],  # NaN (suppressed) stays null
+        "observed_share": observed_share(totals["all/count"], int(totals["all/n"]), report.min_cell),
+        "cases_observed_share": observed_share(totals["cases/count"], int(totals["cases/n"]), report.min_cell),
+        "controls_observed_share": observed_share(totals["controls/count"], int(totals["controls/n"]), report.min_cell),
+        "peer_mean": report.mean_map(totals["peer_mean/total"], totals["peer_mean/count"]),
+        "peer_sd": totals["peer_sd"],
+    }
+
+
 def average_image_figure(condition_report: dict[str, Any], channel_names: list[str], style: dict[str, Any],
                          channel_domains: list[str] | None = None):
-    """The average life image: observed share, cases, controls, cases minus controls."""
+    """The average life image: observed share, cases, controls, cases minus controls.
+
+    Columns are HRS two-year bins from 50, or BCS70 sweeps when the dataset lists ``image_sweeps`` (D49).
+    """
     import matplotlib
     from matplotlib.figure import Figure
 
     images = condition_report["images"]
     dataset = condition_report["dataset"]
-    ages = [50 + 2 * b for b in range(dataset["image_bins"])]
+    sweeps = dataset.get("image_sweeps")
+    ages = list(sweeps) if sweeps else [50 + 2 * b for b in range(dataset["image_bins"])]
+    step = 1 if sweeps else 2
     cases, controls = _panel_values(images["cases"]), _panel_values(images["controls"])
     limit = np.nanmax(np.abs(np.concatenate([cases, controls]))) if np.isfinite(cases).any() else 1.0
     difference = _panel_values(images["difference"])
@@ -693,9 +799,9 @@ def average_image_figure(condition_report: dict[str, Any], channel_names: list[s
         mesh = ax.imshow(np.ma.masked_invalid(values), aspect="auto", interpolation="nearest", cmap=cmap,
                          vmin=vmin, vmax=vmax)
         ax.set_title(title, fontsize=style["label_fs"], loc="left")
-        ax.set_xticks(range(0, len(ages), 2))
-        ax.set_xticklabels([str(a) for a in ages[::2]], fontsize=style["tick_fs"])
-        ax.set_xlabel("age at start of bin", fontsize=style["tick_fs"])
+        ax.set_xticks(range(0, len(ages), step))
+        ax.set_xticklabels([str(a) for a in ages[::step]], fontsize=style["tick_fs"])
+        ax.set_xlabel("age at sweep" if sweeps else "age at start of bin", fontsize=style["tick_fs"])
         if i == 0:
             ax.set_yticks(range(len(channel_names)))
             ax.set_yticklabels([n.replace("_", " ") for n in channel_names], fontsize=style["tick_fs"])
@@ -704,8 +810,12 @@ def average_image_figure(condition_report: dict[str, Any], channel_names: list[s
         bar = fig.colorbar(mesh, ax=ax, fraction=0.05, pad=0.02)
         bar.set_label(label, fontsize=style["tick_fs"])
         bar.ax.tick_params(labelsize=style["tick_fs"])
-    lo, hi = dataset["status_ages"]
-    fig.suptitle(f"Average life image, ages 50-{lo}: {dataset['title']} age {lo}-{hi}", fontsize=style["title_fs"])
+    if sweeps:
+        fig.suptitle(f"Average life image, sweeps at ages {ages[0]}-{ages[-1]}: {dataset['title']}",
+                     fontsize=style["title_fs"])
+    else:
+        lo, hi = dataset["status_ages"]
+        fig.suptitle(f"Average life image, ages 50-{lo}: {dataset['title']} age {lo}-{hi}", fontsize=style["title_fs"])
     fig.text(
         0.01, 0.005,
         "Each cell is standardised against everyone observed in that channel at that age, then averaged over the "

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 from fixtures import bcs70_fixture as fx
 from utils.data_analysis_05_bcs70_cnn_comparisons import (
@@ -17,6 +18,7 @@ from utils.data_analysis_05_bcs70_cnn_comparisons import (
     hypotheses,
     lifecourse_indicators,
 )
+from utils.data_analysis_04_hrs_chronic_cnn import build_network, fit_scaler, tensors
 from utils.shared_bcs70_tasks import TASKS, build_task_dataset
 from utils.shared_bcs70_variables import build_table
 
@@ -127,6 +129,45 @@ def test_lifecourse_designs(data):
     assert (h["mobility"].sum(axis=1) <= 1).all()
 
 
+def _format_net(d, kind, times=None):
+    torch.manual_seed(0)
+    arch = {"type": kind, "layers": 1, "bidirectional": True, **({"times": times} if times is not None else {})}
+    hyper = {"hidden": 8, "dropout": 0.0}
+    return build_network(kind, arch, d.X.shape[1], d.X.shape[2], hyper, tensors(d, np.arange(5), fit_scaler(d, np.arange(d.n)))[1].shape[1]).eval()
+
+
+def test_records_never_read_empty_bins(data):
+    _, d = data
+    image, static, _ = tensors(d, np.arange(200), fit_scaler(d, np.arange(d.n)))
+    net = _format_net(d, "records", [float(a) for a in d.bin_ages])
+    empty = image[:, 1].amax(dim=1) == 0  # (n, K) bins with no row observed
+    assert empty.any() and (~empty).any()
+    noisy = image.clone()
+    for plane in (0, 2):  # values and Delta of empty bins: not steps, so never read
+        noisy[:, plane] = torch.where(empty[:, None, :], torch.randn_like(noisy[:, plane]) * 5, noisy[:, plane])
+    with torch.no_grad():
+        assert torch.allclose(net(image, static), net(noisy, static), atol=1e-6)
+        seen = image.clone()
+        seen[:, 0] = torch.where(~empty[:, None, :] & (image[:, 1] > 0), image[:, 0] + 1, image[:, 0])
+        assert not torch.allclose(net(image, static), net(seen, static))  # observed values are read
+
+
+def test_records_times_and_flat_planes(data):
+    _, d = data
+    image, static, _ = tensors(d, np.arange(100), fit_scaler(d, np.arange(d.n)))
+    flat = _format_net(d, "flat")
+    other = image.clone()
+    other[:, 2] = torch.randn_like(other[:, 2])
+    with torch.no_grad():
+        assert flat(image, static).shape == (100,)
+        assert torch.allclose(flat(image, static), flat(other, static))  # Delta is not a flat input
+        a = _format_net(d, "records", [float(t) for t in d.bin_ages])(image, static)
+        b = _format_net(d, "records")(image, static)  # bins as equal steps (the HRS clock)
+    assert not torch.allclose(a, b)
+    with pytest.raises(ValueError, match="bin times"):
+        _format_net(d, "records", [0.0, 1.0])
+
+
 def test_comparisons_command_on_the_fixture(data, tmp_path):
     root, _ = data
     script = ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py"
@@ -142,3 +183,36 @@ def test_comparisons_command_on_the_fixture(data, tmp_path):
     assert "cognition_only_5/cnn - cognition_none/cnn" in gaps and "bmi_level/lightgbm_cells - original/lightgbm_cells" in gaps
     assert not any(k.startswith(("bmi_only_0", "bmi_only_5")) for k in gaps)
     assert "critical_0" in summary["lifecourse"]["against_saturated"]
+    fmt = summary["gaps"]["format"]
+    for name in ("flat", "records"):
+        assert {f"format/{name} - original/{m}" for m in ("cnn", "rnn", "lightgbm_cells")} <= set(fmt)
+
+
+def test_images_command_and_figure_on_the_fixture(data, tmp_path):
+    """The average life image per task: one column per image sweep, thin cells null, drawable from the JSON (D28)."""
+    root, _ = data
+    script = ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py"
+    done = subprocess.run([sys.executable, str(script), "images", "--profile", "smoke", "--data-root", str(root),
+                           "--report-dir", str(tmp_path), "--tasks", "obese_46", "degree_34"],
+                          cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-2000:]
+    report = json.loads(sorted(tmp_path.glob("05_bcs70_cnn_images_*.json"))[-1].read_text())
+    assert "error" not in report, report.get("error")
+    from utils.data_analysis_04_hrs_chronic_cnn import average_image_figure
+    from utils.shared_style import load_style
+
+    style = load_style("05_bcs70_cnn")
+    for name in ("obese_46", "degree_34"):
+        section = report["tasks"][name]
+        sweeps = section["dataset"]["image_sweeps"]
+        images = section["images"]
+        cases = np.array(images["cases"], dtype=float)
+        assert cases.shape == (len(section["channel_names"]), len(sweeps))
+        share = np.array(images["observed_share"], dtype=float)
+        assert np.nanmax(share) <= 1.0
+        both = np.isfinite(cases) & np.isfinite(np.array(images["controls"], dtype=float))
+        assert np.allclose(np.array(images["difference"], dtype=float)[both],
+                           (cases - np.array(images["controls"], dtype=float))[both])
+        fig = average_image_figure(section, section["channel_names"], style, section["channel_domains"])
+        assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == [str(a) for a in sweeps]
+        fig.savefig(tmp_path / f"{name}.png")

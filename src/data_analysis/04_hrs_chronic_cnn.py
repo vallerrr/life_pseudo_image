@@ -24,6 +24,7 @@ Run:
     python src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi        # diabetes, BMI row taken out
     python src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi_latest # diabetes, no BMI, latest values only
     python src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile canvas_time_order   # D38's time shuffles on the canvas
+    python src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile format   # flat MLP, records GRU vs the image (D53)
     python src/data_analysis/04_hrs_chronic_cnn.py counts --profile prediction_test --rand-file <v1>   # death 6 y, new depression
     python src/data_analysis/04_hrs_chronic_cnn.py run --profile prediction_test --rand-file <v1>
     python src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile prediction_test --rand-file <v1>
@@ -57,13 +58,12 @@ import yaml  # noqa: E402
 
 from utils.data_analysis_04_hrs_chronic_cnn import (  # noqa: E402
     MapTotals,
-    average_image,
     average_image_figure,
+    average_image_section,
     household_folds,
     kernel_auc_figure,
     kernel_map_figure,
     map_figure,
-    observed_share,
     run_fold,
     seed_for,
 )
@@ -417,7 +417,7 @@ def comparisons(args, config: dict[str, Any]) -> None:
                 fold_start = time.perf_counter()
                 found = comparisons_fold(data, fold, train, test, config)
                 per_fold.append(found)
-                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items() if k.split("/")[1] in ("cnn", "rnn", "all"))
+                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items() if k.split("/")[1] in ("cnn", "rnn", "flat", "records", "all"))
                 print(f"{condition} comparisons fold {fold}: {aucs}; {time.perf_counter() - fold_start:.0f} s", flush=True)
             report.add(f"{section}/summary", summarise(per_fold, config))
             report.add(f"{section}/folds", [{k: f[k] for k in ("metrics", "hyperparameters", "seconds", "stack_weights")
@@ -440,21 +440,7 @@ def images(args, config: dict[str, Any]) -> None:
             data = build_dataset(frame, condition, config, status_bin)
             section = f"conditions/{condition}"
             report.add(f"{section}/dataset", dataset_section(report, data.report))
-            totals = average_image(data, report.min_cell)
-            means = {group: np.array(report.mean_map(totals[f"{group}/total"], totals[f"{group}/count"]), dtype=float)
-                     for group in ("cases", "controls", "all")}
-            report.add(f"{section}/images", {
-                "min_cell": report.min_cell,
-                "cases": means["cases"],
-                "controls": means["controls"],
-                "difference": means["cases"] - means["controls"],  # NaN (suppressed) stays null
-                "observed_share": observed_share(totals["all/count"], int(totals["all/n"]), report.min_cell),
-                "cases_observed_share": observed_share(totals["cases/count"], int(totals["cases/n"]), report.min_cell),
-                "controls_observed_share": observed_share(totals["controls/count"], int(totals["controls/n"]),
-                                                          report.min_cell),
-                "peer_mean": report.mean_map(totals["peer_mean/total"], totals["peer_mean/count"]),
-                "peer_sd": totals["peer_sd"],
-            })
+            report.add(f"{section}/images", average_image_section(report, data))
 
 
 def figures(args) -> None:

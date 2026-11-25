@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-prediction-counts hrs-prediction-test clean
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean
 
 PYTHON ?= python
 
@@ -60,6 +60,12 @@ bcs70-childhood:
 
 bcs70-childhood-rows:
 	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood_rows
+
+bcs70-format:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons --profile format
+
+bcs70-images:  # aggregate means only (D22, D28); then draw: 05_bcs70_cnn.py figures --report <the new report>
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py images
 
 ## HRS (D07: blind). The fixture is synthetic, written from the codebook; the real
 ## ingest (shared_hrs_ingest.ingest_rand) is run by a human and has no target.
@@ -186,6 +192,9 @@ hrs-canvas-no-bmi:
 ## D38's time shuffles on the canvas (D47): the whole history, and the earlier waves only.
 hrs-canvas-time-order:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile canvas_time_order
+
+hrs-format:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile format
 
 ## The prediction test run on v1 (2026-11-13) that became D48, the v2 defaults: death within 6 years
 ## (full follow-up) and new depression at the next wave, the interview at 74-76 in the image.
