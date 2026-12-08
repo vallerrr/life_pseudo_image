@@ -467,11 +467,33 @@ def build_classifier(architecture: dict[str, Any], n_channels: int, n_bins: int,
     return build_network("cnn", architecture, n_channels, n_bins, hyper)
 
 
+OPTIMISERS = ("adam", "adamw")
+
+
+def make_optimiser(model: nn.Module, hyper: dict[str, Any], training: dict[str, Any]) -> torch.optim.Optimizer:
+    """``training.optimizer``: ``adam`` (default, every run so far) or ``adamw``.
+
+    * ``adam`` -- weight decay as an L2 term in the gradient (coupled), on every parameter, so
+      Adam's per-parameter scaling weakens it where gradients are large.
+    * ``adamw`` -- decoupled weight decay, on weights only: biases and the prevalence intercept
+      are not shrunk. Its useful ``weight_decay`` is far larger (~1e-3 to 1e-1) than Adam's.
+    """
+    kind = training.get("optimizer", "adam")
+    if kind not in OPTIMISERS:
+        raise ValueError(f"training.optimizer must be one of {OPTIMISERS}, got {kind!r}")
+    if kind == "adam":
+        return torch.optim.Adam(model.parameters(), lr=hyper["lr"], weight_decay=hyper["weight_decay"])
+    decay = [p for p in model.parameters() if p.ndim > 1]
+    keep = [p for p in model.parameters() if p.ndim <= 1]
+    return torch.optim.AdamW([{"params": decay, "weight_decay": hyper["weight_decay"]},
+                              {"params": keep, "weight_decay": 0.0}], lr=hyper["lr"])
+
+
 def fit_classifier(
     train: tuple[torch.Tensor, ...], val: tuple[torch.Tensor, ...], network: str, architecture: dict[str, Any],
     hyper: dict[str, Any], training: dict[str, Any], seed: int, device: torch.device,
 ) -> tuple[nn.Module, int, float]:
-    """Adam on binary cross-entropy, early stopping on ``val``; best-on-``val`` weights."""
+    """Adam (or AdamW, :func:`make_optimiser`) on binary cross-entropy, early stopping on ``val``; best-on-``val`` weights."""
     torch.manual_seed(seed)
     train = tuple(t.to(device) for t in train)
     val = tuple(t.to(device) for t in val)
@@ -480,7 +502,7 @@ def fit_classifier(
     with torch.no_grad():  # start at the prevalence, as the hazard CNN starts at the pooled log-odds (D09)
         prevalence = y.mean().clamp(1e-4, 1 - 1e-4)
         model.head[-1].bias.fill_(float(torch.log(prevalence / (1 - prevalence))))
-    optimiser = torch.optim.Adam(model.parameters(), lr=hyper["lr"], weight_decay=hyper["weight_decay"])
+    optimiser = make_optimiser(model, hyper, training)
     generator = torch.Generator().manual_seed(seed)
     best, best_state, best_epoch, stale = float("inf"), None, 0, 0
     for epoch in range(1, training["max_epochs"] + 1):

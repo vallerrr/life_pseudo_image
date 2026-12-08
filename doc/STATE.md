@@ -91,7 +91,7 @@ HRS rows dated before 2026-11-09 come from the v1 file with the D23/D25 design; 
 | realized attrition, range over scenarios | 0.2969–0.3030 (target 0.30) | D03 | 2026-08-29 |
 | missing cell fraction, range over scenarios | 0.4549–0.4565 | D02 | 2026-08-29 |
 | generation time per scenario at N = 10,000 | 1.25–1.51 s | — | 2026-08-29 |
-| unit tests passing (all suites) | 189 / 189 | D08, D09, D18, D22–D57 | 2026-12-08 |
+| unit tests passing (all suites) | 192 / 192 | D08, D09, D18, D22–D57 | 2026-12-08 |
 | true-hazard ceiling, `critical_period`, AUC at bin 20 / C-index / interval NLL | 0.710 / 0.659 / 0.110 | D08 | 2026-10-14 |
 | cohort + sex alone (true coefficients), `critical_period`, AUC at bin 20 | 0.599 | D08 | 2026-10-14 |
 | CNN `study` shard time on Apple GPU, N = 2k / 5k / 10k / 20k (fold 0, upper bound) | 49 / 124 / 211 / 498 s | D09 | 2026-10-14 |

@@ -228,6 +228,9 @@ training:
   # Used only where a single network is fitted: ensemble_folds 1, and the seed and row-order
   # refits of `stability` (D31), whose floor is one network's.
   early_stop_fraction: 0.2    # of each training set's households, for early stopping only
+  # adam: weight decay as coupled L2 on every parameter (every run so far). adamw: decoupled,
+  # weights only, not biases; its useful weight_decay is ~1e-3 to 1e-1, not Adam's 1e-4.
+  optimizer: adam
 
 attribution:
   n_explain: 2000             # test-fold people explained per fold
