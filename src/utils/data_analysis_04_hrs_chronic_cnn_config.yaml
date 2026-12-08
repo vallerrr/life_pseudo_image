@@ -340,6 +340,25 @@ profiles:
       rnn: {<<: *rnn_default, image_scaling: {method: cell_z}}
       rnn_channel_z: {<<: *rnn_default, architecture: {<<: *rnn_arch, type: rnn}, image_scaling: {method: channel_z}}
       rnn_minmax: {<<: *rnn_default, architecture: {<<: *rnn_arch, type: rnn}, image_scaling: {method: channel_minmax}}
+  # D57: pooling over bins. The CNN averages its per-bin features over every bin, observed or
+  # empty, with nothing saying which age a bin is, so recency can only reach it through Delta.
+  # Arms: the old mean; the mean over observed bins; the mean with an age term per bin;
+  # attention over observed bins, without and with age; and the D53 records GRU, which reads
+  # ages, as the reference. Death (6 y) and new depression, where recency mattered (D48), and
+  # diabetes as a prevalent condition. Same folds and grid; benchmarks off (unchanged, on the
+  # run's folds). `make hrs-pooling`.
+  pooling:
+    conditions: [death, depression, diabe]
+    run_benchmarks: false
+    networks:
+      cnn: *cnn_default
+      cnn_masked: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean}}
+      cnn_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, age: true}}
+      cnn_attention: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention}}
+      cnn_attention_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention, age: true}}
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
   # D32: learning curve. Diabetes and 10-year death; the CNN, the RNN and four benchmarks.
   learning_curve:
     conditions: [diabe, death]

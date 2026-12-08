@@ -239,3 +239,49 @@ def test_images_command_and_figure_on_the_fixture(data, tmp_path):
         fig = average_image_figure(section, section["channel_names"], style, section["channel_domains"])
         assert [t.get_text() for t in fig.axes[0].get_xticklabels()] == [str(a) for a in sweeps]
         fig.savefig(tmp_path / f"{name}.png")
+
+
+def test_pooling_profile_runs_on_the_fixture_with_the_sweep_ages(data, tmp_path):
+    """D57 on BCS70: every pooling arm, the age term on the sweeps' true ages, end to end."""
+    import importlib.util
+
+    root, d = data
+    spec = importlib.util.spec_from_file_location("a05", ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("pooling")
+    smoke = module.load_config("smoke")
+    assert {"cnn", "cnn_masked", "cnn_age", "cnn_attention", "cnn_attention_age", "records"} == set(config["networks"])
+    for name, arm in config["networks"].items():
+        kind = "rnn" if name == "records" else "cnn"
+        own = {k: arm["architecture"][k] for k in ("pooling", "age", "type") if k in arm["architecture"]}
+        arm["architecture"] = {**smoke["networks"][kind]["architecture"], **own}
+        arm["grid"] = smoke["networks"][kind]["grid"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "attribution", "device")})
+    config["tasks"] = ["degree_34"]
+    args = type("Args", (), {"data_root": root, "report_dir": tmp_path, "debug": True, "tasks": None})()
+    module.run(args, config)
+    report = json.loads(sorted(tmp_path.glob("05_bcs70_cnn_run_*.json"))[-1].read_text())
+    assert "error" not in report, report.get("error")
+    section = report["tasks"]["degree_34"]
+    assert set(section["metrics_mean"]) == set(config["networks"])
+
+    # the age term reads the sweep ages, not equal steps
+    from utils.data_analysis_04_hrs_chronic_cnn import _train, fit_scaler
+    import utils.data_analysis_04_hrs_chronic_cnn as cnn_module
+
+    seen = {}
+    original = cnn_module.fit_classifier
+
+    def spy(train, val, network, architecture, *rest):
+        seen["times"] = architecture.get("times")
+        return original(train, val, network, architecture, *rest)
+
+    cnn_module.fit_classifier = spy
+    try:
+        rows = np.arange(d.n)
+        _train(d, rows[: d.n // 2], rows[d.n // 2:], fit_scaler(d, rows), "cnn_age",
+               {k: v[0] for k, v in smoke["networks"]["cnn"]["grid"].items()}, config, 0)
+    finally:
+        cnn_module.fit_classifier = original
+    assert seen["times"] == [float(a) for a in d.bin_ages]

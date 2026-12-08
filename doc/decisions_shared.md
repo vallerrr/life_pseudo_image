@@ -1898,3 +1898,61 @@ scaler saw its held-out 20%.
    leaves one noisy network.
 2. A scaler per member: a little cleaner, but members would read different tensors, so EG baselines and the deletion
    test would no longer be shared.
+
+## D57 — CNN pooling over bins: masked mean, attention, and an age term
+
+**Date:** 2026-12-08. **Status:** active (built, not run; the default is unchanged). **Builds on:** D13, D24, D30, D48,
+D53, D56. **Scope:** `04`, `05`.
+
+**Why.** Both conv heads (`PseudoImageClassifier`, `KernelNet`) collapse each bin's features with a 1×1 convolution
+and then take an unweighted mean over every bin: bins the person never observed (before entry, after the last
+interview) count as much as observed ones, and nothing tells a bin's features which age it is. After the encoder,
+the head sees a set of bins with no order. Recency reaches it only through the Delta plane and the encoder's padding at
+the image's edges. Recency mattered for death and new depression (D48) and for BCS70 (moving the latest sweep cost
+0.010–0.020 AUC, D51). The D53 records GRU, which reads ages and only observed bins, beat the CNN on HRS death
+(+0.007) and new depression (+0.011).
+
+**Decision.** `BinPool`, set per network in `architecture`:
+* **`pooling`:**
+  * `mean`, the default: every bin, as before. Without `age` it has no parameters, so earlier runs reproduce exactly
+    (tested).
+  * `masked_mean`: the mean over the bins where the person observed any row.
+  * `attention`: a learnt score per bin, with a softmax over the observed bins.
+
+  A person with no observed bin is pooled over every bin.
+* **`age: true`:** a learnt vector, times the bin's age scaled 0–1 over the image's span, is added to each bin's
+  collapsed features before their ReLU. HRS bins are equal steps. BCS70 bins carry the sweeps' true ages
+  (`bin_ages`, passed in as `records` already was), so the gap from 16 to 26 is not drawn the same as 5 to 10.
+* The pooling layers are created after the old ones, so the old layers draw the same initial weights. Grad-CAM passes
+  the observed bins to the head. Expected Gradients moves only the value plane, so the attention mask is the person's
+  own along the path. A KernelNet group whose time axis a kernel collapsed is pooled over its own bins.
+* **Experiment, not a new default.** The `pooling` profile (`make hrs-pooling`, `make bcs70-pooling`) has these arms,
+  on the run's folds and grid, with D56's ensembles; benchmarks are off:
+  * `cnn` (the old pooling), `cnn_masked`, `cnn_age`, `cnn_attention` and `cnn_attention_age`;
+  * the D53 records GRU as the age-aware reference.
+
+  HRS runs death (6 y), new depression and diabetes. BCS70 runs degree by 34, new Malaise at 51 and obesity at 46. The
+  `figures` command draws each arm's AUC and its Grad-CAM and |EG| maps, as for D30 and D33.
+
+**Reading.**
+* If masked or attention pooling with age closes the CNN's gap to the records GRU on death and depression, the gap was
+  the head, not the convolution.
+* If only `age` helps, recency was missing.
+* If neither helps, the grid itself is the cost, as D53 suggested.
+
+Changing the default is a separate decision, made after this report is read. It follows `todo.md` A0's lockbox
+decision, because these outer folds have been read before.
+
+**Check.** `tests/test_pooling.py`:
+* `mean` without `age` equals the old pooling and has no parameters;
+* the masked poolings ignore empty bins, and a person with none falls back to every bin;
+* without `age` every pooling ignores bin order, and with `age` it does not;
+* times come from the bins given (BCS70 sweeps) or equal steps;
+* both conv networks build, run and give Grad-CAM with attention and age, and the default leaves their weights and
+  outputs unchanged.
+
+Fixture runs of both profiles cover every arm, the BCS70 age term reading `bin_ages`, and the HRS figures.
+
+**Caveat.** Attention adds a scorer per network, and `age` a vector. Both are tuned on the same grid as the CNN, so
+they are not separately tuned. Attention maps (the softmax weights) are not reported. Grad-CAM through an attention
+head weights each bin's features by the gradient, which now includes the attention weights.

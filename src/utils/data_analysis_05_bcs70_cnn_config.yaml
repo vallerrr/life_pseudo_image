@@ -103,6 +103,32 @@ profiles:
     comparisons:
       tasks: [obese_46, diabetes_46, hypertension_46, malaise_new_51, disabled_51, degree_34, not_working_51, benefits_51]
       parts: [format]
+  # D57: analysis 04's `pooling` arms on the comparisons tasks, with the bins' true sweep ages
+  # for `age`; the old CNN and the records GRU as references. Benchmarks off (unchanged, on
+  # the run's folds). `make bcs70-pooling`.
+  pooling:
+    tasks: [degree_34, malaise_new_51, obese_46]
+    run_benchmarks: false
+    networks:
+      cnn:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      cnn_masked:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, type: cnn, pooling: masked_mean}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      cnn_age:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, type: cnn, age: true}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      cnn_attention:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, type: cnn, pooling: attention}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      cnn_attention_age:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, type: cnn, pooling: attention,
+                       age: true}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
   # D55: life patterns and predictability on degree by 34 (the `patterns` block above). `patterns` command.
   patterns: {}
   # The fixture: two tasks, two folds, tiny networks. `--data-root tests/fixtures/bcs70_fixture`.

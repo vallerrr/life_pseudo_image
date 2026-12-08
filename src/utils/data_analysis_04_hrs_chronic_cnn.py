@@ -136,12 +136,65 @@ def tensors(data: ChronicDataset, rows: np.ndarray, scaler: Scaler) -> tuple[tor
 
 
 # --- the networks --------------------------------------------------------------------
+POOLINGS = ("mean", "masked_mean", "attention")
+
+
+def bins_seen(image: torch.Tensor) -> torch.Tensor:
+    """``(B, K)``: bins where the person observed any row (the mask plane, ``image[:, 1]``)."""
+    return image[:, 1].amax(dim=1) > 0.5
+
+
+def seen_bins(seen: torch.Tensor | None) -> int | None:
+    return None if seen is None else seen.shape[1]
+
+
+class BinPool(nn.Module):
+    """Per-bin collapsed features ``(B, H, K)``, before their ReLU, to one vector per person (D57).
+
+    * ``mean`` -- every bin weighted equally, observed or not (every run before D57).
+    * ``masked_mean`` -- the mean over the bins the person observed.
+    * ``attention`` -- a learnt score per bin, softmax over the observed bins, so the head can
+      weight bins by what they hold and, with ``age``, by when.
+
+    ``age`` adds a learnt vector times each bin's age (0-1 over the image's span) to its features
+    before the ReLU, so a bin's features say when it is. A person with no observed bin, or a
+    ``seen`` of None (a KernelNet group whose time axis a kernel collapsed), is pooled over all bins. ``mean`` without ``age`` has no parameters and is the old pooling exactly.
+    """
+
+    def __init__(self, hidden: int, n_bins: int, pooling: str = "mean", age: bool = False, times=None) -> None:
+        super().__init__()
+        if pooling not in POOLINGS:
+            raise ValueError(f"pooling must be one of {POOLINGS}, got {pooling!r}")
+        self.pooling = pooling
+        self.age = nn.Linear(1, hidden, bias=False) if age else None
+        if age:
+            t = torch.as_tensor(np.asarray(np.arange(n_bins) if times is None else times, dtype=np.float64),
+                                dtype=torch.float32)
+            if len(t) != n_bins:
+                raise ValueError(f"age: {len(t)} bin times for {n_bins} bins")
+            self.register_buffer("times", (t - t.min()) / (t.max() - t.min()).clamp_min(1e-6))
+        self.score = nn.Linear(hidden, 1) if pooling == "attention" else None
+
+    def forward(self, z: torch.Tensor, seen: torch.Tensor | None) -> torch.Tensor:
+        if self.age is not None:
+            z = z + self.age(self.times[:, None]).T[None]  # (1, H, K)
+        h = F.relu(z)
+        if self.pooling == "mean":
+            return h.mean(dim=2)
+        w = torch.ones(h.shape[0], h.shape[2], device=h.device, dtype=h.dtype) if seen is None else seen.to(h.dtype)
+        w = torch.where(w.sum(dim=1, keepdim=True) > 0, w, torch.ones_like(w))
+        if self.pooling == "masked_mean":
+            return (h * w[:, None]).sum(dim=2) / w.sum(dim=1, keepdim=True)
+        scores = self.score(h.transpose(1, 2)).squeeze(2).masked_fill(w == 0, float("-inf"))
+        return (h * torch.softmax(scores, dim=1)[:, None]).sum(dim=2)
+
+
 class PseudoImageClassifier(nn.Module):
-    """:class:`ConvEncoder`, a per-bin collapse averaged over bins, then a logistic head."""
+    """:class:`ConvEncoder`, a per-bin collapse pooled over bins (:class:`BinPool`), then a logistic head."""
 
     def __init__(
         self, n_channels: int, n_static: int, width: int, kernels, dilations, hidden: int, dropout: float,
-        causal: bool = False,
+        causal: bool = False, n_bins: int = 1, pooling: str = "mean", age: bool = False, times=None,
     ) -> None:
         super().__init__()
         self.encoder = ConvEncoder(width, kernels, dilations, dropout, causal)
@@ -149,21 +202,23 @@ class PseudoImageClassifier(nn.Module):
         self.head = nn.Sequential(
             nn.Linear(hidden + n_static, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
         )
+        self.pool = BinPool(hidden, n_bins, pooling, age, times)  # last, so the old layers draw the same weights
 
     def features(self, image: torch.Tensor) -> list[torch.Tensor]:
         """The last conv layer's feature maps, as a one-element list (see :class:`KernelNet`)."""
         return [self.encoder(image)]
 
-    def head_from(self, features: torch.Tensor | list[torch.Tensor], static: torch.Tensor) -> torch.Tensor:
-        """Last-layer feature maps ``(B, F, C, K)`` -> logits ``(B,)``."""
+    def head_from(self, features: torch.Tensor | list[torch.Tensor], static: torch.Tensor,
+                  seen: torch.Tensor | None = None) -> torch.Tensor:
+        """Last-layer feature maps ``(B, F, C, K)`` -> logits ``(B,)``; ``seen`` is :func:`bins_seen`."""
         if isinstance(features, list):
             (features,) = features
         B, planes, C, K = features.shape
-        pooled = F.relu(self.collapse(features.reshape(B, planes * C, K))).mean(dim=2)
+        pooled = self.pool(self.collapse(features.reshape(B, planes * C, K)), seen)
         return self.head(torch.cat([pooled, static], dim=1)).squeeze(1)
 
     def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
-        return self.head_from(self.encoder(image), static)
+        return self.head_from(self.encoder(image), static, bins_seen(image))
 
 
 class RecurrentClassifier(nn.Module):
@@ -286,7 +341,8 @@ class KernelNet(nn.Module):
     """
 
     def __init__(self, n_channels: int, n_bins: int, n_static: int, width: int, stages: list, hidden: int,
-                 dropout: float, split_width: bool = True) -> None:
+                 dropout: float, split_width: bool = True, pooling: str = "mean", age: bool = False,
+                 times=None) -> None:
         super().__init__()
         self.spec: list[list[tuple[tuple[int, int], int, str]]] = []
         self.stages = nn.ModuleList()
@@ -324,6 +380,9 @@ class KernelNet(nn.Module):
             nn.Linear(hidden * len(self.groups) + n_static, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
         )
         self.time_reach = 1 + sum(max(d * (b - 1) for (_, b), d, _ in specs) for specs in self.spec)
+        # D57: one pooling per group, created last so the layers above draw the same weights as before.
+        self.pools = nn.ModuleList(BinPool(hidden, out_shapes[g[0]][2], pooling, age, times
+                                           if out_shapes[g[0]][2] == n_bins else None) for g in self.groups)
 
     @staticmethod
     def _pad(h: torch.Tensor, kernel: tuple[int, int], dilation: int, padding: str) -> torch.Tensor:
@@ -344,18 +403,26 @@ class KernelNet(nn.Module):
             return [h]
         return [torch.cat([h[i] for i in g], dim=1) for g in self.groups]
 
-    def head_from(self, features: list[torch.Tensor], static: torch.Tensor) -> torch.Tensor:
+    def head_from(self, features: list[torch.Tensor], static: torch.Tensor,
+                  seen: torch.Tensor | None = None) -> torch.Tensor:
         pooled = []
-        for collapse, f in zip(self.collapses, features):
+        for collapse, pool, f in zip(self.collapses, self.pools, features):
             B, planes, rows, bins = f.shape
-            pooled.append(F.relu(collapse(f.reshape(B, planes * rows, bins))).mean(dim=2))
+            # a group collapsed to one bin (a whole-axis time kernel) has no bins to choose between
+            pooled.append(pool(collapse(f.reshape(B, planes * rows, bins)), seen if bins == seen_bins(seen) else None))
         return self.head(torch.cat([*pooled, static], dim=1)).squeeze(1)
 
     def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
-        return self.head_from(self.features(image), static)
+        return self.head_from(self.features(image), static, bins_seen(image))
 
 
 NETWORKS = ("cnn", "rnn", "kernel_cnn", "flat", "records")
+
+
+def _pooling(architecture: dict[str, Any]) -> dict[str, Any]:
+    """A convolutional network's pooling over bins (D57); the defaults are the pooling of every run before it."""
+    return {"pooling": architecture.get("pooling", "mean"), "age": bool(architecture.get("age", False)),
+            "times": architecture.get("times")}
 
 
 def build_network(
@@ -377,7 +444,7 @@ def build_network(
         )
     if kind == "kernel_cnn":
         model = KernelNet(n_channels, n_bins, n_static, hyper["width"], architecture["stages"], architecture["hidden"],
-                          hyper["dropout"], architecture.get("split_width", True))
+                          hyper["dropout"], architecture.get("split_width", True), **_pooling(architecture))
         # Uncausal and pooled over bins, so the whole image is in view if the reach spans it.
         if architecture.get("require_full_history", True) and model.time_reach < n_bins:
             raise ValueError(f"time reach {model.time_reach} < {n_bins} bins (D13); set require_full_history: false "
@@ -388,6 +455,7 @@ def build_network(
     model = PseudoImageClassifier(
         n_channels, n_static, hyper["width"], tuple(tuple(k) for k in architecture["kernels"]),
         tuple(architecture["dilations"]), architecture["hidden"], hyper["dropout"], architecture["causal"],
+        n_bins=n_bins, **_pooling(architecture),
     )
     reach = model.encoder.receptive_field if architecture["causal"] else (model.encoder.receptive_field + 1) // 2
     if reach < n_bins:
@@ -453,8 +521,9 @@ def grad_cam(model: nn.Module, image: torch.Tensor, static: torch.Tensor, chunk:
     C, K = image.shape[2:]
     out = []
     for start in range(0, image.shape[0], chunk):
-        features = model.features(image[start : start + chunk].to(device))
-        logit = model.head_from(features, static[start : start + chunk].to(device))
+        x = image[start : start + chunk].to(device)
+        features = model.features(x)
+        logit = model.head_from(features, static[start : start + chunk].to(device), bins_seen(x))
         grads = torch.autograd.grad(logit.sum(), features)  # people are independent in eval mode
         total = 0
         for f, g in zip(features, grads):
@@ -517,7 +586,8 @@ def _train(data: ChronicDataset, fit_rows: np.ndarray, stop_rows: np.ndarray, sc
         train_t = (*train_t[:2], torch.from_numpy(labels[fit_rows].astype(np.float32)))
         stop_t = (*stop_t[:2], torch.from_numpy(labels[stop_rows].astype(np.float32)))
     architecture = config["networks"][network]["architecture"]
-    if architecture.get("type", network) == "records" and data.bin_ages is not None:  # BCS70: the sweeps' ages
+    reads_age = architecture.get("type", network) == "records" or architecture.get("age")  # D53, D57
+    if reads_age and data.bin_ages is not None:  # BCS70: the sweeps' ages
         architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
     model, epochs, _ = fit_classifier(
         train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]),

@@ -1264,3 +1264,32 @@ def test_bmi_changers_profile_runs_on_the_fixture(fixture_path, tmp_path) -> Non
     assert {"bmi_gain", "no_bmi_gain", "bmi_loss", "change_q1"} <= set(section["summary"]["strata"]["counts"])
     assert set(section["summary"]["strata"]["gaps"]) == {k for k in section["summary"]["gaps"]["bmi_trajectory"]
                                                         if " - original/" in k}
+
+
+def test_pooling_profile_runs_every_arm_on_the_fixture(fixture_path, tmp_path) -> None:
+    """D57: the `pooling` profile, shrunk to seconds: every pooling arm and the records GRU, with figures."""
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("pooling")
+    smoke = module.load_config("smoke")
+    for name, arm in config["networks"].items():
+        if name == "records":
+            arm["grid"] = smoke["networks"]["rnn"]["grid"]
+            continue
+        own = {k: arm["architecture"][k] for k in ("pooling", "age") if k in arm["architecture"]}
+        arm["architecture"] = {**smoke["networks"]["cnn"]["architecture"], "type": "cnn", **own}
+        arm["grid"] = smoke["networks"]["cnn"]["grid"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "attribution", "device")})
+    config["conditions"] = ["death"]
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.run(args, config)
+    report = next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json"))
+    section = json.loads(report.read_text())["conditions"]["death"]
+    assert set(section["metrics_mean"]) == set(config["networks"]) == set(section["members_mean"])
+    assert "gradcam" in section["maps"]["cnn_attention_age"] and "gradcam" not in section["maps"]["records"]
+    style_dir = tmp_path / "figs"
+    module.savedir = lambda style: style_dir
+    module.figures(type("Args", (), {"report": str(report), "reference": None})())
+    assert len(list(style_dir.glob("pooling_death_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])

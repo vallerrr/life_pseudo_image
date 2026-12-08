@@ -11,6 +11,7 @@ Run:
     python src/data_analysis/04_hrs_chronic_cnn.py stability --profile stability   # map stability (D31)
     python src/data_analysis/04_hrs_chronic_cnn.py learning-curve --profile learning_curve   # AUC by training N (D32)
     python src/data_analysis/04_hrs_chronic_cnn.py run --profile scaling   # per-age vs per-variable image scaling (D33)
+    python src/data_analysis/04_hrs_chronic_cnn.py run --profile pooling   # CNN pooling over bins, with age (D57)
     python src/data_analysis/04_hrs_chronic_cnn.py subgroups --profile subgroups   # who is predictable; subgroups (D34)
     python src/data_analysis/04_hrs_chronic_cnn.py patterns --profile patterns     # accumulation, events by age (D55)
     python src/data_analysis/04_hrs_chronic_cnn.py pathways --profile pathways     # clusters of cases' EG maps (D35)
@@ -560,9 +561,9 @@ def figures(args) -> None:
                 print(f"wrote {P.relative(path)}")
         return
     profile = body.get("config", {}).get("profile")
-    if profile in ("kernels", "scaling"):  # D30 kernel arms, D33 scaling arms: one bar and one map per arm
+    if profile in ("kernels", "scaling", "pooling"):  # D30 kernels, D33 scaling, D57 pooling: a bar and a map per arm
         meta = body["meta"]
-        kinds = ("gradcam", "eg_abs") if profile == "kernels" else ("eg_abs",)  # the RNN has no Grad-CAM
+        kinds = ("gradcam", "eg_abs") if profile in ("kernels", "pooling") else ("eg_abs",)  # the RNN has no Grad-CAM
         for condition, section in body["conditions"].items():
             stem = f"{profile}_{condition}_bin{section['dataset']['status_bin']}_{stamp}"
             references = {name: float(value) for name, value in (args.reference or [])}
