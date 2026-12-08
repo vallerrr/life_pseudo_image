@@ -342,8 +342,8 @@ profiles:
       rnn_minmax: {<<: *rnn_default, architecture: {<<: *rnn_arch, type: rnn}, image_scaling: {method: channel_minmax}}
   # D57: pooling over bins. The CNN averages its per-bin features over every bin, observed or
   # empty, with nothing saying which age a bin is, so recency can only reach it through Delta.
-  # Arms: the old mean; the mean over observed bins; the mean with an age term per bin;
-  # attention over observed bins, without and with age; and the D53 records GRU, which reads
+  # Arms: three poolings (the old mean, the mean over observed bins, attention over observed
+  # bins), each without and with an age term per bin; and the D53 records GRU, which reads
   # ages, as the reference. Death (6 y) and new depression, where recency mattered (D48), and
   # diabetes as a prevalent condition. Same folds and grid; benchmarks off (unchanged, on the
   # run's folds). `make hrs-pooling`.
@@ -354,6 +354,7 @@ profiles:
       cnn: *cnn_default
       cnn_masked: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean}}
       cnn_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, age: true}}
+      cnn_masked_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean, age: true}}
       cnn_attention: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention}}
       cnn_attention_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention, age: true}}
       records:

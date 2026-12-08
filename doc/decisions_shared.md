@@ -1928,7 +1928,9 @@ the image's edges. Recency mattered for death and new depression (D48) and for B
   own along the path. A KernelNet group whose time axis a kernel collapsed is pooled over its own bins.
 * **Experiment, not a new default.** The `pooling` profile (`make hrs-pooling`, `make bcs70-pooling`) has these arms,
   on the run's folds and grid, with D56's ensembles; benchmarks are off:
-  * `cnn` (the old pooling), `cnn_masked`, `cnn_age`, `cnn_attention` and `cnn_attention_age`;
+  * each pooling without and with `age`: `cnn` (the old pooling) and `cnn_age`, `cnn_masked` and `cnn_masked_age`,
+    `cnn_attention` and `cnn_attention_age`, so the poolings compare with age held fixed (`cnn_masked_age` added
+    2026-12-08 before any run);
   * the D53 records GRU as the age-aware reference.
 
   HRS runs death (6 y), new depression and diabetes. BCS70 runs degree by 34, new Malaise at 51 and obesity at 46. The

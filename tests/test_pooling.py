@@ -118,3 +118,7 @@ def test_pooling_profile_names_its_arms() -> None:
     assert arms["cnn_attention_age"]["architecture"]["age"] is True
     assert {a["architecture"].get("type") for n, a in arms.items() if n.startswith("cnn_")} == {"cnn"}
     assert arms["cnn_masked"]["grid"] == arms["cnn"]["grid"]
+    # every pooling crossed with age: the poolings compare with age held fixed
+    crossed = {(a["architecture"].get("pooling", "mean"), bool(a["architecture"].get("age")))
+               for n, a in arms.items() if n.startswith("cnn")}
+    assert crossed == {(p, age) for p in ("mean", "masked_mean", "attention") for age in (False, True)}

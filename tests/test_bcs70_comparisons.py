@@ -251,7 +251,8 @@ def test_pooling_profile_runs_on_the_fixture_with_the_sweep_ages(data, tmp_path)
     spec.loader.exec_module(module)
     config = module.load_config("pooling")
     smoke = module.load_config("smoke")
-    assert {"cnn", "cnn_masked", "cnn_age", "cnn_attention", "cnn_attention_age", "records"} == set(config["networks"])
+    assert {"cnn", "cnn_masked", "cnn_age", "cnn_masked_age", "cnn_attention", "cnn_attention_age",
+            "records"} == set(config["networks"])
     for name, arm in config["networks"].items():
         kind = "rnn" if name == "records" else "cnn"
         own = {k: arm["architecture"][k] for k in ("pooling", "age", "type") if k in arm["architecture"]}

@@ -1288,6 +1288,7 @@ def test_pooling_profile_runs_every_arm_on_the_fixture(fixture_path, tmp_path) -
     report = next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json"))
     section = json.loads(report.read_text())["conditions"]["death"]
     assert set(section["metrics_mean"]) == set(config["networks"]) == set(section["members_mean"])
+    assert "cnn_masked_age" in section["metrics_mean"]
     assert "gradcam" in section["maps"]["cnn_attention_age"] and "gradcam" not in section["maps"]["records"]
     style_dir = tmp_path / "figs"
     module.savedir = lambda style: style_dir
