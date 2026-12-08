@@ -109,6 +109,46 @@ subgroups:
   leave_behind_rows: [financial_strain, chronic_stress, loneliness, life_satisfaction, negative_affect,
                       positive_affect, neuroticism, extroversion, openness, agreeableness, conscientiousness]
 
+# Life patterns and predictability (data_analysis_04_hrs_chronic_cnn_patterns, D55): people grouped by how many risk
+# factors they carried persistently and by sudden changes dated by age window; each model's out-of-fold risk, concordance
+# and AUC per group, and each network's gap to the comparators, contrasted between groups. The `patterns` command, with
+# the `patterns` profile (death within 6 years at 74-76, image 50-76 with the status interview, D48). Values are raw
+# image units: CES-D 0-8, BMI kg/m2, wealth asinh of $k (2022); 0/1 rows as coded (D15, D26).
+patterns:
+  benchmarks: [logistic_static, logistic_summary, lightgbm_summary, lightgbm_cells]
+  comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]   # each network's gaps are taken to these
+  primary: lightgbm_summary   # the comparator the figures draw (the best benchmark for 6-year death, ledger)
+  extra_networks:             # fitted after the run's networks, so those keep the run's seeds
+    records:                  # D53: a GRU over observed bins with age and gap, which matched the RNN
+      architecture: {type: records, layers: 1, bidirectional: true}
+      grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+  accumulation:
+    persistent_share: 0.5     # exposed in at least half of the factor's observed bins
+    min_factors_observed: 5   # of 7; fewer and a low count could be missing data
+    levels: 3                 # groups 0, 1, 2, 3+
+    factors:
+      smoking: {row: smoking, at_least: 1}               # current smoker
+      inactive: {row: vigorous_activity, at_most: 0}     # no vigorous activity weekly
+      obese: {row: bmi, at_least: 30}
+      depressive: {row: depressive_symptoms, at_least: 4}   # CES-D 4+, the D48 cut
+      poverty: {row: poverty, at_least: 1}
+      medicaid: {row: medicaid, at_least: 1}
+      no_partner: {row: married_partnered, at_most: 0}
+  events:                     # a change from the previous observed value, dated at the later interview
+    left_work: {row: working, fall: 1}
+    partner_loss: {row: married_partnered, fall: 1}    # widowhood, separation or divorce
+    wealth_fall: {row: wealth, fall: 1.0}              # about a 63% fall (D42)
+    medicaid_entry: {row: medicaid, rise: 1}
+    poverty_entry: {row: poverty, rise: 1}
+    bmi_loss: {row: bmi, fall: 3.0}                    # about 8-9 kg at 1.70 m (D44)
+    depressive_rise: {row: depressive_symptoms, rise: 3}
+    stopped_activity: {row: vigorous_activity, fall: 1}
+  windows:                    # [lo, hi) on the age at the start of each two-year bin
+    "50_59": [50, 60]
+    "60_67": [60, 68]         # the retirement transition (early Social Security 62, Medicare 65)
+    "68_76": [68, 76]         # the last bins before the label, the status interview included (D48)
+  sensitive: "60_67"
+
 # Clusters of cases' individual EG maps (data_analysis_04_hrs_chronic_cnn_pathways, D35); the
 # `pathways` command, with the `pathways` profile. Profiles reuse `subgroups.leave_behind_rows`.
 pathways:
@@ -309,6 +349,14 @@ profiles:
       cnn: *cnn_default
       rnn: *rnn_default
     attribution: {n_explain: 100000, n_baselines: 50, n_samples: 32}
+  # D55: life patterns and predictability, 6-year death at 74-76 (D48); the run's folds and seeds, the CNN and RNN
+  # plus the records GRU. `patterns` command; `make hrs-patterns`.
+  patterns:
+    conditions: [death]
+    run_benchmarks: false
+    networks:
+      cnn: *cnn_default
+      rnn: *rnn_default
   # D35: pathways in cases' EG maps, diabetes; the run's fits plus two seed refits. `pathways` command.
   pathways:
     conditions: [diabe]

@@ -188,6 +188,28 @@ def test_comparisons_command_on_the_fixture(data, tmp_path):
         assert {f"format/{name} - original/{m}" for m in ("cnn", "rnn", "lightgbm_cells")} <= set(fmt)
 
 
+def test_patterns_command_and_figures_on_the_fixture(data, tmp_path):
+    """D55: accumulation and childhood events on degree by 34, the records GRU included, drawable from the JSON."""
+    root, _ = data
+    script = ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py"
+    done = subprocess.run([sys.executable, str(script), "patterns", "--profile", "smoke", "--data-root", str(root),
+                           "--report-dir", str(tmp_path)], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-2000:]
+    path = sorted(tmp_path.glob("05_bcs70_cnn_patterns_*.json"))[-1]
+    report = json.loads(path.read_text())
+    assert "error" not in report, report.get("error")
+    summary = report["tasks"]["degree_34"]["summary"]
+    assert summary["networks"] == ["cnn", "rnn", "records"] and summary["sensitive"] == "10_16"
+    assert summary["definitions"]["column_ages"] == {"0_5": [0.0, 5.0], "5_10": [10.0], "10_16": [16.0]}
+    assert {"accumulation/0", "events/class_fall/in_0_5", "events/cognition_drop/sensitive_only"} <= set(summary["groups"])
+    assert not any("left_work" in g for g in summary["groups"])  # no HRS rows merged in
+    from utils.data_analysis_04_hrs_chronic_cnn_patterns import pattern_figures
+    from utils.shared_style import load_style
+
+    figs = pattern_figures(report["tasks"]["degree_34"], load_style("05_bcs70_cnn"))
+    assert set(figs) == {"accumulation", "events_auc", "events_concordance_cases"}
+
+
 def test_images_command_and_figure_on_the_fixture(data, tmp_path):
     """The average life image per task: one column per image sweep, thin cells null, drawable from the JSON (D28)."""
     root, _ = data

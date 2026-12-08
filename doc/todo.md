@@ -10,7 +10,7 @@ Legend: **[owner]** needs a human decision or document; **[run]** a script the u
 
 ---
 
-## A. Fine-tune the networks (D55, proposed)
+## A. Fine-tune the networks (next free decision id, proposed)
 
 Goal: see whether the CNN / RNN can beat the benchmarks once they are tuned properly,
 without the result being an artefact of choosing on test folds already seen.
@@ -18,13 +18,13 @@ Benchmarks stay as they are (decided 2026-12-01).
 
 ### A0. Protocol first, before any tuning run
 
-- [ ] **[owner]** Write D55: the search space, the trial budget, the lockbox and what counts
+- [ ] **[owner]** Write the tuning decision: the search space, the trial budget, the lockbox and what counts
       as a win, e.g. "network minus best benchmark > 0 with the fold-paired 95% interval
       above zero on the lockbox, on at least k of 13 tasks". Fixed before any result is read.
 - [ ] **Lockbox power (2026-12-08).** A 15% lockbox gives a paired-gap interval of roughly
       ±0.012 AUC on diabetes (dementia: ~33 cases), against effects of ±0.005. Prefer holding
       out *tasks* (tune on the five D48 outcomes; open once on stroke, ADL, dementia and the
-      BCS70 tasks at full size) or nested CV on fresh outer seeds. Decide in D55.
+      BCS70 tasks at full size) or nested CV on fresh outer seeds. Decide in the tuning decision.
 - [ ] **[build]** Lockbox split: hold out ~15% of households per cohort and task with a new
       seed (`StratifiedGroupKFold`-style, grouped by household); stored as an ID list hash in
       the report, never used for tuning or for choosing between variants.
@@ -83,6 +83,17 @@ Benchmarks stay as they are (decided 2026-12-01).
 - [ ] **Canvas profiles** `canvas_latest`, `canvas_no_bmi_latest` (D47): built, not run.
       Run or drop.
 
+## B2. Life patterns and predictability (D55, built 2026-12-08)
+
+- [ ] **[run]** `make hrs-patterns`: 6-year death at 74–76 (~45 min); then
+      `04_hrs_chronic_cnn.py figures --report <report>`. First check: the CNN and RNN overall AUC reproduce the run
+      (0.713 / 0.720).
+- [x] **[run]** `make bcs70-patterns` (2026-12-08, read; ledger): degree by 34 (~20 min); then `05_bcs70_cnn.py figures --report <report>`.
+      Check: CNN / RNN 0.734 / 0.737.
+- [ ] Read both into the ledger (question 24): the gap to LightGBM summary by accumulation level and by event window,
+      the sensitive-only contrast, and O − E per model; and the observed bins per group (detection bias).
+- [ ] If a pattern-specific gap appears, repeat on a second outcome per cohort (new depression; disabled_51).
+
 ## C. Data governance
 
 - [ ] **[owner] Q1 — HRS tier.** Find the HRS "Conditions of Use" clause on third-party
@@ -121,7 +132,7 @@ The lockbox fixes this:
    development folds only (inner folds pick hyperparameters as now; outer dev folds
    compare variants).
 3. **Freeze.** Write down the final recipe (architecture, search space, budget, seeds) and
-   the win criterion in D55, and record its config hash.
+   the win criterion in the tuning decision, and record its config hash.
 4. **Open the box once.** Fit the frozen recipe on all development data, score the lockbox
    once, report that number whatever it is. No changes after opening; a second attempt
    needs a new lockbox (e.g. the other cohort, or fresh people).

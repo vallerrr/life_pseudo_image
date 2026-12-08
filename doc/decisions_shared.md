@@ -1753,3 +1753,60 @@ column keeps its values. 159/159 tests. The real-file run's result is in the STA
 **Caveat.** Dementia keeps 5,629 people at 74–76 and 4,028 at 82–84, with 222 and 408 cases.
 Fold-to-fold AUC SDs are 0.02–0.05, so its gaps cannot be resolved. The dropped benchmarks make
 "best benchmark" a choice among three, which favours the networks slightly.
+
+## D55 — Life patterns and predictability: accumulation of risk factors, and events in a sensitive period
+
+**Date:** 2026-12-08. **Status:** active (built, not run). **Builds on:** D34, D42, D51, D53. **Scope:** `04`, `05`.
+
+**Why.** Across 16 outcomes the networks tie the benchmarks on average (question 12). An average can hide people
+whose life pattern a sequence model should read better: those who accumulated risk factors over many waves, and those
+with a sudden change at a sensitive age. The user asked to trace each person's prediction against those patterns and to
+compare models within them, starting with one outcome per cohort.
+
+**Decision.** A `patterns` command in analyses 04 and 05
+(`data_analysis_04_hrs_chronic_cnn_patterns`), on the run's outer folds and seeds.
+* **Models.** Logistic static and summary, LightGBM summary and cells, the CNN and RNN (the run's seeds, so their
+  overall AUC should reproduce the run's), and the D53 records GRU (`patterns.extra_networks`). Every person gets an
+  out-of-fold P(case). Comparators are LightGBM summary (primary), LightGBM cells and the summary logistic.
+* **Accumulation.** Each risk factor is a row and a rule (a raw cut, or the top or bottom fifth of the cohort at that
+  age where the instrument changes between sweeps). A factor is persistent when exposed in at least half of its
+  observed cells. The level is the number of persistent factors: 0, 1, 2 or 3+. Only people with most factors
+  observed are levelled.
+* **Events.** A row moves by a set amount from its previous observed value (raw units, or cohort SD with `scale: z`),
+  dated at the later observation. Per event and age window: `in_<window>` and `none` (2+ observations, no event). For
+  the named sensitive window: `sensitive_only` and `outside_only`. `any` pools the events.
+* **Per group and model:** observed rate against mean predicted risk (O − E). Mean concordance of the group's cases and
+  of its controls against the whole test fold's other class, which traces where each model ranks them among everyone.
+  AUC within the group. Each network's fold-paired gap to each comparator. **Contrasts:** a level against 0, a window
+  against `none`, sensitive only against outside only. These compare the gaps between the two groups (fold-paired, with
+  Holm over the contrasts of each network, comparator and metric) and each model's O − E.
+* **HRS: death within 6 years at 74–76** (D48; image 50–76 with the status interview; `make hrs-patterns`, about 45
+  min). It is incident, so the image is not reshaped by a diagnosis (D41's caveat for prevalent conditions), it has the
+  most cases of the incident outcomes (2,328 / 9,802), and it is the one outcome where timing has shown any value (D38,
+  D48) and where the networks fall behind. Factors: current smoking, no weekly vigorous activity, BMI 30+, CES-D 4+,
+  poverty, Medicaid, no partner (5 of 7 must be observed). Events: leaving work, partner loss, wealth fall (asinh 1),
+  Medicaid and poverty entry, BMI loss of 3+ kg/m², CES-D rise of 3+, stopping vigorous activity. Windows 50–59,
+  **60–67 (sensitive: the retirement transition)**, 68–76.
+* **BCS70: degree by 34 from the childhood image** (0–16; `make bcs70-patterns`, about 20 min). It is the largest and
+  most balanced task (3,747 / 9,576), the whole image lies in childhood, and D51 and D52 give a prior answer to check
+  against (accumulation of class fits; childhood means carry class and cognition). Factors: parents' manual class, rented
+  home, benefits, parental Malaise and behaviour problems in the top fifth (4 of 5 must be observed). Events: class
+  fall, home loss, parental Malaise or behaviour rising 1 SD, cognition falling 1 SD. Windows: seen at 5, 10 and 16, with
+  **10–16 sensitive (adolescence, before the post-16 choice of staying in education)**.
+
+**Reading.** If the networks read timing that the summaries cannot, the gap to LightGBM summary should be larger in an
+event window, and most in the sensitive one, than in `none`, and the summaries should under-predict that group (O − E > 0).
+If accumulation is a level the summaries already carry, the gap should be flat over the levels.
+
+**Check.** `tests/test_patterns.py`: events are dated at the later observation across gaps, z-scaled events compare
+people with their cohort at each age, the exposure rules and cohort shares, persistent factors and the observed
+minimum, windows with the sensitive and `any` groups, the HRS clock from 50. A planted network advantage confined to
+event groups appears in the window-against-`none` contrast and not in `none`; groups under 11 cases report only
+suppressed counts. Both commands run end to end on the fixtures with their figures, and no per-person array reaches the
+report.
+
+**Caveat.** An event is dated at the interview where it is first seen, so a change across a gap in interviews lands in
+the later window. Detection rises with the number of observations: people with more waves have more chances of an
+event, and `none` holds more of the sparsely observed; each group's mean observed bins is reported to show it. Binary rows that
+fluctuate between waves (vigorous activity) make some events noise. `any` pools eight events, so its `none` is small.
+The windows and the sensitive period are fixed here, before any result is read.

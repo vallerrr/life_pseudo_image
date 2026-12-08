@@ -12,6 +12,7 @@ Run:
     python src/data_analysis/04_hrs_chronic_cnn.py learning-curve --profile learning_curve   # AUC by training N (D32)
     python src/data_analysis/04_hrs_chronic_cnn.py run --profile scaling   # per-age vs per-variable image scaling (D33)
     python src/data_analysis/04_hrs_chronic_cnn.py subgroups --profile subgroups   # who is predictable; subgroups (D34)
+    python src/data_analysis/04_hrs_chronic_cnn.py patterns --profile patterns     # accumulation, events by age (D55)
     python src/data_analysis/04_hrs_chronic_cnn.py pathways --profile pathways     # clusters of cases' EG maps (D35)
     python src/data_analysis/04_hrs_chronic_cnn.py pathways --profile pathways_no_bmi   # the same, BMI row left out (D36)
     python src/data_analysis/04_hrs_chronic_cnn.py run --status-bin 9     # the run at other ages: 9 is 66-68 (D37)
@@ -361,6 +362,33 @@ def subgroups(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/seconds", time.perf_counter() - start)
 
 
+def patterns(args, config: dict[str, Any]) -> None:
+    """Accumulation of risk factors and events by age window against each model's out-of-fold predictions (D55)."""
+    from utils.data_analysis_04_hrs_chronic_cnn_patterns import patterns_fold, summarise
+
+    conditions = args.conditions or config["conditions"]
+    status_bin = args.status_bin or config["status_bin"]
+    channels = CHANNEL_SETS[config["channel_set"]]
+    report = SecureReport(f"{NOTEBOOK}_patterns", source="hrs", out_dir=args.report_dir, data_file=args.rand_file)
+    report.add("config", {**config, "conditions": conditions, "status_bin": status_bin})
+    report.add("meta/channel_names", [c.name for c in channels])
+    with guarded(report, debug=args.debug):
+        frame = read_rand(args.rand_file, columns=chronic_columns(conditions, config["channel_set"]))
+        for condition in conditions:
+            start = time.perf_counter()
+            data = build_dataset(frame, condition, config, status_bin)
+            section = f"conditions/{condition}"
+            report.add(f"{section}/dataset", dataset_section(report, data.report))
+            folds = household_folds(data.y, data.household, config["outer_folds"], seed_for(condition, status_bin, "outer"))
+            found = []
+            for fold, (train, test) in enumerate(folds):
+                fold_start = time.perf_counter()
+                found.append(patterns_fold(data, train, test, config, seed_for(condition, status_bin, f"fold{fold}")))
+                print(f"{condition} patterns fold {fold}: {time.perf_counter() - fold_start:.0f} s", flush=True)
+            report.add(f"{section}/summary", summarise(data, folds, found, config, report))
+            report.add(f"{section}/seconds", time.perf_counter() - start)
+
+
 def pathways(args, config: dict[str, Any]) -> None:
     """Do cases' individual EG maps fall into pathways that recur across seeds and folds? (D35)"""
     from utils.data_analysis_04_hrs_chronic_cnn_pathways import fold_maps, summarise
@@ -476,6 +504,16 @@ def figures(args) -> None:
                     fig.savefig(path)
                     print(f"wrote {P.relative(path)}")
         return
+    if body["report"].endswith("_patterns"):  # D55
+        from utils.data_analysis_04_hrs_chronic_cnn_patterns import pattern_figures
+
+        for condition, section in body["conditions"].items():
+            for name, fig in pattern_figures(section, style).items():
+                for fmt in style["formats"]:
+                    path = out / f"patterns_{condition}_bin{section['dataset']['status_bin']}_{stamp}_{name}.{fmt}"
+                    fig.savefig(path)
+                    print(f"wrote {P.relative(path)}")
+        return
     if body["report"].endswith("_comparisons"):  # D38-D40
         from utils.data_analysis_04_hrs_chronic_cnn_comparisons import comparisons_figure
 
@@ -545,7 +583,7 @@ def figures(args) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("counts", "run", "images", "stability", "learning-curve", "subgroups", "pathways",
-                                            "comparisons", "figures"))
+                                            "comparisons", "patterns", "figures"))
     parser.add_argument("--profile", default="full")
     parser.add_argument("--rand-file", type=Path, default=P.RAND_HRS_FILE)
     parser.add_argument("--conditions", nargs="*", choices=list(OUTCOMES))
@@ -561,7 +599,8 @@ def main() -> None:
         return
     config = load_config(args.profile)
     commands = {"counts": counts, "run": run, "images": images, "stability": stability, "learning-curve": learning_curve,
-                "subgroups": subgroups, "pathways": pathways, "comparisons": comparisons}
+                "subgroups": subgroups, "pathways": pathways, "comparisons": comparisons,
+                "patterns": patterns}
     commands[args.command](args, config)
 
 

@@ -43,6 +43,42 @@ comparisons:
     disadvantaged: [0]        # manual / routine or not working
     drop_statics: [birth_class]   # class at 0 is a hypothesis term here
 
+# Life patterns and predictability (D55; data_analysis_04_hrs_chronic_cnn_patterns): childhood risk factors carried
+# persistently, and sudden changes dated by the sweep where they are first seen, against each model's out-of-fold
+# risk, concordance and AUC. `patterns` command (make bcs70-patterns). Degree by 34 from the childhood image (0-16):
+# the largest, most balanced task, and the one where D51 found accumulation of class fits. Analysis 04's block (HRS
+# rows) is dropped, not merged.
+patterns:
+  tasks: [degree_34]
+  benchmarks: [logistic_static, logistic_summary, lightgbm_summary, lightgbm_cells]
+  comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]
+  primary: lightgbm_summary
+  extra_networks:             # D53's records GRU, after the run's networks so those keep the run's seeds
+    records:
+      architecture: {type: records, layers: 1, bidirectional: true}
+      grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+  accumulation:
+    persistent_share: 0.5     # exposed in at least half of the factor's observed sweeps
+    min_factors_observed: 4   # of 5
+    levels: 3                 # groups 0, 1, 2, 3+
+    factors:
+      manual_class: {row: social_class, at_most: 0}      # parents manual / routine or not working (0, 5, 10, 16)
+      not_owner: {row: owner_occupier, at_most: 0}       # family home rented (5, 10)
+      benefits: {row: benefits, at_least: 1}             # out-of-work or means-tested benefit (10)
+      parent_malaise: {row: parent_malaise, top: 0.2}    # top fifth at that sweep: the instrument changes (5, 10, 16)
+      behaviour: {row: behaviour, top: 0.2}              # Rutter, top fifth at that sweep (5, 10, 16)
+  events:                     # a change from the previous observed sweep, dated at the later one
+    class_fall: {row: social_class, fall: 1}
+    home_loss: {row: owner_occupier, fall: 1}
+    parent_malaise_rise: {row: parent_malaise, rise: 1.0, scale: z}   # 1 SD up, against the cohort at each sweep
+    behaviour_rise: {row: behaviour, rise: 1.0, scale: z}
+    cognition_drop: {row: cognition, fall: 1.0}       # already z at each sweep
+  windows:                    # [lo, hi) on sweep ages: the event is seen at 5, 10 or 16
+    "0_5": [0, 6]             # only class can change by 5 (class at birth and 5)
+    "5_10": [6, 11]
+    "10_16": [11, 17]
+  sensitive: "10_16"          # adolescence, just before the post-16 choice of staying in education
+
 profiles:
   full: {}
   # D51: childhood rows rewritten (7 arms with the single ages; about 3x the run per task).
@@ -67,6 +103,8 @@ profiles:
     comparisons:
       tasks: [obese_46, diabetes_46, hypertension_46, malaise_new_51, disabled_51, degree_34, not_working_51, benefits_51]
       parts: [format]
+  # D55: life patterns and predictability on degree by 34 (the `patterns` block above). `patterns` command.
+  patterns: {}
   # The fixture: two tasks, two folds, tiny networks. `--data-root tests/fixtures/bcs70_fixture`.
   smoke:
     tasks: [obese_46, degree_34]
@@ -97,6 +135,11 @@ profiles:
       rnn:
         architecture: {layers: 1, bidirectional: true}
         grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
+    patterns:
+      extra_networks:
+        records:
+          architecture: {type: records, layers: 1, bidirectional: true}
+          grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
     training: {batch_size: 256, max_epochs: 4, patience: 2, early_stop_fraction: 0.2}
     attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}
     benchmarks:

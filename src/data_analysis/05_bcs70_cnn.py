@@ -13,6 +13,7 @@ Run, in order (read each report before the next):
     python src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood   # childhood rows rewritten (D51)
     python src/data_analysis/05_bcs70_cnn.py comparisons --profile childhood_rows   # cognition, BMI timing (D52)
     python src/data_analysis/05_bcs70_cnn.py comparisons --profile format           # flat MLP, records GRU vs the image (D53)
+    python src/data_analysis/05_bcs70_cnn.py patterns --profile patterns   # accumulation, events by age (D55)
     python src/data_analysis/05_bcs70_cnn.py images      # average life image of cases and controls per task (D28)
     python src/data_analysis/05_bcs70_cnn.py figures --report output/reports/blind/05_bcs70_cnn_images_<stamp>.json
 Try it on the fixture first::
@@ -68,6 +69,7 @@ def load_config(profile: str) -> dict[str, Any]:
     """Analysis 04's defaults, then this analysis's, then the profile's."""
     base = yaml.safe_load(P.HRS_CHRONIC_CNN_CONFIG.read_text())
     base.pop("profiles")
+    base.pop("patterns")  # HRS rows and ages (D55); this analysis has its own block, which profiles merge into
     own = yaml.safe_load(CONFIG.read_text())
     profiles = own.pop("profiles")
     if profile not in profiles:
@@ -237,6 +239,31 @@ def comparisons(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/seconds", time.perf_counter() - start)
 
 
+def patterns(args, config: dict[str, Any]) -> None:
+    """Accumulation of childhood risk factors and events by age against each model's out-of-fold predictions (D55)."""
+    from utils.data_analysis_04_hrs_chronic_cnn_patterns import patterns_fold, summarise
+
+    tasks = args.tasks or config["patterns"]["tasks"]
+    report = SecureReport(f"{NOTEBOOK}_patterns", source="bcs70", out_dir=args.report_dir, data_file=_data_stamp(args.data_root))
+    report.add("config", {**config, "tasks": tasks})
+    with guarded(report, debug=args.debug):
+        table = build_table(args.data_root)
+        for name in tasks:
+            start = time.perf_counter()
+            data = build_task_dataset(table, TASKS[name], tuple(config["static_set"]))
+            section = f"tasks/{name}"
+            report.add(f"{section}/dataset", dataset_section(report, data.report))
+            report.add(f"{section}/channel_names", list(data.channel_names))
+            folds = household_folds(data.y, data.household, config["outer_folds"], seed_for(name, data.status_bin, "outer"))
+            found = []
+            for fold, (train, test) in enumerate(folds):
+                fold_start = time.perf_counter()
+                found.append(patterns_fold(data, train, test, config, seed_for(name, data.status_bin, f"fold{fold}")))
+                print(f"{name} patterns fold {fold}: {time.perf_counter() - fold_start:.0f} s", flush=True)
+            report.add(f"{section}/summary", summarise(data, folds, found, config, report))
+            report.add(f"{section}/seconds", time.perf_counter() - start)
+
+
 def images(args, config: dict[str, Any]) -> None:
     """The average life image of cases and controls per task: peer-standardised means, thin cells null (D28)."""
     tasks = args.tasks or config["tasks"]
@@ -261,12 +288,22 @@ def figures(args) -> None:
     from utils.shared_style import load_style, savedir
 
     body = json.loads(Path(args.report).read_text())
-    if not body["report"].endswith("_images"):
-        raise ValueError(f"figures draws an images report, got {body['report']!r}")
+    if not body["report"].endswith(("_images", "_patterns")):
+        raise ValueError(f"figures draws an images or patterns report, got {body['report']!r}")
     style = load_style(NOTEBOOK)
     out = savedir(style)
     out.mkdir(parents=True, exist_ok=True)
     stamp = Path(args.report).stem.rsplit("_", 2)[-2]
+    if body["report"].endswith("_patterns"):  # D55
+        from utils.data_analysis_04_hrs_chronic_cnn_patterns import pattern_figures
+
+        for name, section in body["tasks"].items():
+            for kind, fig in pattern_figures(section, style).items():
+                for fmt in style["formats"]:
+                    path = out / f"patterns_{name}_{stamp}_{kind}.{fmt}"
+                    fig.savefig(path)
+                    print(f"wrote {P.relative(path)}")
+        return
     for name, section in body["tasks"].items():
         fig = average_image_figure(section, section["channel_names"], style, section["channel_domains"])
         for fmt in style["formats"]:
@@ -277,7 +314,8 @@ def figures(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("schema", "counts", "run", "comparisons", "images", "figures"))
+    parser.add_argument("command", choices=("schema", "counts", "run", "comparisons", "patterns", "images",
+                                                       "figures"))
     parser.add_argument("--report", help="figures: the images report to draw")
     parser.add_argument("--profile", default="full")
     parser.add_argument("--data-root", type=Path, default=P.BCS70_DIR)
@@ -289,7 +327,7 @@ def main() -> None:
         figures(args)
         return
     config = load_config(args.profile)
-    {"schema": schema, "counts": counts, "run": run, "comparisons": comparisons,
+    {"schema": schema, "counts": counts, "run": run, "comparisons": comparisons, "patterns": patterns,
      "images": images}[args.command](args, config)
 
 

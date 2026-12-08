@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns
 
 PYTHON ?= python
 
@@ -63,6 +63,10 @@ bcs70-childhood-rows:
 
 bcs70-format:
 	$(PYTHON) src/data_analysis/05_bcs70_cnn.py comparisons --profile format
+
+## D55: life patterns and predictability, degree by 34 (~20 min). Draw: 05_bcs70_cnn.py figures --report <the report>
+bcs70-patterns:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py patterns --profile patterns
 
 bcs70-images:  # aggregate means only (D22, D28); then draw: 05_bcs70_cnn.py figures --report <the new report>
 	$(PYTHON) src/data_analysis/05_bcs70_cnn.py images
@@ -217,6 +221,10 @@ hrs-new-outcomes:
 ## Dementia at ages 82-84 (bin 17), the CNN with one more dilation to see all 16 bins (D13).
 hrs-new-outcomes-dementia-82:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile new_outcomes_dementia_82
+
+## D55: life patterns and predictability, death within 6 years at 74-76 (~45 min). Draw: 04_hrs_chronic_cnn.py figures --report <the report>
+hrs-patterns:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py patterns --profile patterns
 
 clean:
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

@@ -747,6 +747,38 @@ def test_subgroups_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     assert len(list(style_dir.glob("subgroups_diabe_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])
 
 
+def test_patterns_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+    """D55: the `patterns` command on 6-year death, shrunk to seconds, end to end with its figures."""
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("patterns")
+    smoke = module.load_config("smoke")
+    config["networks"] = smoke["networks"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "device", "benchmarks")})
+    config["patterns"]["extra_networks"] = {"records": {"architecture": {"type": "records", "layers": 1, "bidirectional": True},
+                                                        "grid": {"hidden": [8], "lr": [0.003], "weight_decay": [0.0001],
+                                                                 "dropout": [0.1]}}}
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.patterns(args, config)
+    report = next(tmp_path.glob("04_hrs_chronic_cnn_patterns_*.json"))
+    body = json.loads(report.read_text())
+    assert "error" not in body, body.get("error")
+    summary = body["conditions"]["death"]["summary"]
+    assert summary["networks"] == ["cnn", "rnn", "records"]
+    assert {"accumulation/0", "accumulation/3+", "events/left_work/in_60_67", "events/any/sensitive_only"} <= set(
+        summary["groups"])
+    assert summary["definitions"]["column_ages"]["68_76"] == [68.0, 70.0, 72.0, 74.0]  # the status interview's bin
+    assert "events/bmi_loss/in_68_76 vs events/bmi_loss/none" in summary["contrasts"]
+    text = report.read_text()
+    assert "hhidpn" not in text and '"p": {' not in text  # no per-person arrays
+    style_dir = tmp_path / "figs"
+    module.savedir = lambda style: style_dir
+    module.figures(type("Args", (), {"report": str(report), "reference": None})())
+    assert len(list(style_dir.glob("patterns_death_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])
+
+
 def test_pathway_stability_finds_planted_pathways_and_not_noise() -> None:
     """D35: two planted pathways recur under seeds, bootstrap and folds at k = 2; pure noise does not."""
     from utils.data_analysis_04_hrs_chronic_cnn_pathways import kmeans, pathway_vectors, stability
