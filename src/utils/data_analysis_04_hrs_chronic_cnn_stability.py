@@ -5,6 +5,9 @@ each map is tested against itself and against other models, never against a trut
 
 * **Seeds.** The same network refitted with ``n_seeds`` initialisations on the same fold.
   The floor: a map that moves this much between seeds can move this much for no reason.
+  These are single networks, not the run's ensembles (D56): the floor is one network's.
+  Every refit, and every row-order refit, early-stops on the same held-out households
+  (seed 0's), so only the initial weights and batch order differ between seeds.
 * **Folds.** The seed-0 maps of different outer folds: other training people, other
   explained people. Compared with the seed floor.
 * **Row order** (spec §6). The rows are permuted within each domain, the network refitted,
@@ -186,7 +189,8 @@ def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.
             return found
 
         for r in range(spec["seeds"]):
-            model, scaler, _ = _fit_network(data, train, network, hyper, config, net_seed + 10 * (r + 1))
+            model, scaler, _ = _fit_network(data, train, network, hyper, config, net_seed + 10 * (r + 1),
+                                            split_seed=net_seed + 10)  # seed 0's held-out households (D56)
             found = maps_of(model, scaler, data)
             for kind, per_person in found.items():
                 out["maps"][f"{network}/{kind}/seed{r}"] = population_abs_map(per_person, observed, min_cell)

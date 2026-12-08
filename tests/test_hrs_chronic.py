@@ -560,6 +560,11 @@ def test_the_analysis_runs_end_to_end_on_the_fixture(fixture_path, tmp_path) -> 
     assert "gradcam" not in section["maps"]["rnn"]  # Grad-CAM needs conv layers
     sanity = section["folds"][0]["sanity"]
     assert {"cnn_param_random_eg_mass_ratio", "rnn_label_random_eg_similarity"} <= set(sanity)
+    # D56: every network an ensemble of ensemble_folds members, each also scored alone
+    k = config["training"]["ensemble_folds"]
+    assert set(section["members_mean"]) == {"cnn", "rnn"} and "auc" in section["members_mean"]["cnn"]
+    fold0 = section["folds"][0]["cnn"]
+    assert fold0["members"]["n"] == len(fold0["members"]["auc"]) == len(fold0["best_epoch"]) == k
 
 
 def test_average_image_is_peer_standardised_and_suppressed(fixture_path, tmp_path) -> None:
@@ -701,6 +706,7 @@ def test_learning_curve_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     assert summary["curve"]["cnn"]["n_train"][0] < summary["curve"]["cnn"]["n_train"][1]
     assert {"logistic_static", "lightgbm_summary", "best"} == set(summary["gaps"]["rnn"])
     assert "per_doubling" in summary["gaps"]["cnn"]["best"]
+    assert {"cnn", "rnn"} == set(section["units"][0]["members"])  # D56: the members alone, per share
     style_dir = tmp_path / "figs"
     module.savedir = lambda style: style_dir
     module.figures(type("Args", (), {"report": str(report), "reference": None})())
@@ -1022,6 +1028,7 @@ def test_comparisons_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     assert "image_only/rnn - original/rnn" in summary["gaps"]["inputs"]
     assert set(summary["stack_weights"]["all"]) == {"logistic_summary", "lightgbm_summary", "lightgbm_cells", "cnn", "rnn"}
     assert len(body["conditions"]["diabe"]["folds"]) == config["outer_folds"]
+    assert {"original/cnn", "original/rnn", "time_history/rnn", "image_only/cnn"} <= set(summary["members_mean"])
     text = report.read_text()
     assert "hhidpn" not in text and '"p": [' not in text  # no per-person arrays
     style_dir = tmp_path / "figs"

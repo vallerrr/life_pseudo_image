@@ -42,8 +42,8 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import yaml  # noqa: E402
 
-from utils.data_analysis_04_hrs_chronic_cnn import (MapTotals, average_image_section, household_folds, run_fold,  # noqa: E402
-                                                    seed_for)
+from utils.data_analysis_04_hrs_chronic_cnn import (MapTotals, average_image_section, household_folds,  # noqa: E402
+                                                    members_mean, run_fold, seed_for)
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
 from utils.shared_bcs70_tasks import TASKS, build_task_dataset  # noqa: E402
 from utils.shared_bcs70_variables import (FILES, ID, IMAGE_ROWS, OUTCOMES, SWEEP_AGES, BCS70Error, build_table,  # noqa: E402
@@ -194,6 +194,7 @@ def run(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/metrics_mean", {
                 model: {m: float(np.mean([f["metrics"][model][m] for f in per_fold])) for m in per_fold[0]["metrics"][model]}
                 for model in per_fold[0]["metrics"]})
+            report.add(f"{section}/members_mean", members_mean(per_fold, config["networks"]))  # D56: members alone
             nested: dict[str, Any] = {}
             for key, value in ((k, report.mean_map(maps.sums[k], maps.counts[k])) for k in maps.sums):
                 network, kind, group = key.split("/")

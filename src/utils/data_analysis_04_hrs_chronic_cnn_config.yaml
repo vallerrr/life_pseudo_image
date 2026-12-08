@@ -220,6 +220,13 @@ training:
   batch_size: 256
   max_epochs: 200
   patience: 20
+  # D56: each network fit is a K-fold ensemble. Member k trains on all but household fold k of
+  # the training set and early-stops on fold k; P(case) and EG maps are the members' means, and
+  # each member is also scored alone. Tuning early-stops on each inner validation fold. 1 is the
+  # single network of every run before D56 (v2 ledger), tuning included, seed for seed.
+  ensemble_folds: 5
+  # Used only where a single network is fitted: ensemble_folds 1, and the seed and row-order
+  # refits of `stability` (D31), whose floor is one network's.
   early_stop_fraction: 0.2    # of each training set's households, for early stopping only
 
 attribution:
@@ -299,7 +306,7 @@ profiles:
       rnn:
         architecture: {layers: 1, bidirectional: true}
         grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
-    training: {batch_size: 256, max_epochs: 4, patience: 2, early_stop_fraction: 0.2}
+    training: {batch_size: 256, max_epochs: 4, patience: 2, ensemble_folds: 2, early_stop_fraction: 0.2}
     benchmarks:
       logistic_Cs: 3
       windows: [[50, 60], [60, 70], [70, 200]]

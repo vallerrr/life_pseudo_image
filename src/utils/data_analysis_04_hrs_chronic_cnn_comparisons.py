@@ -67,10 +67,10 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss, roc_auc_score
 
 from utils.data_analysis_04_hrs_chronic_cnn import (
-    _fit_network,
     classification_metrics,
+    fit_ensemble,
     household_folds,
-    predict,
+    member_metrics,
     seed_for,
     tensors,
     tune,
@@ -233,14 +233,18 @@ def image_only(data: ChronicDataset) -> ChronicDataset:
 
 # --- fitting --------------------------------------------------------------------------------------
 def _networks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any], seed: int,
-              ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
-    """Each network tuned and fitted on ``train`` with ``run_fold``'s seeds; test-fold P(case) and hyperparameters."""
+              members: dict[str, np.ndarray] | None = None) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    """Each network tuned and fitted (an ensemble, D56) on ``train`` with ``run_fold``'s seeds; test-fold P(case)
+    and hyperparameters. ``members``, if given, receives each network's ``(members, n_test)`` P(case)."""
     p, hyper = {}, {}
     for n, network in enumerate(config["networks"]):
         net_seed = seed + 1000 * n
         hyper[network], _ = tune(data, train, network, config, net_seed)
-        model, scaler, _ = _fit_network(data, train, network, hyper[network], config, net_seed + 1)
-        p[network] = predict(model, *tensors(data, test, scaler)[:2])
+        model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
+        member_p = model.member_predictions(*tensors(data, test, model.scaler)[:2])
+        p[network] = member_p.mean(axis=0)
+        if members is not None:
+            members[network] = member_p
     return p, hyper
 
 
@@ -268,8 +272,8 @@ def inner_predictions(data: ChronicDataset, train: np.ndarray, inner: list, mode
         fit, val = train[fit_idx], train[val_idx]
         for n, network in enumerate(config["networks"]):
             if network in models:
-                model, scaler, _ = _fit_network(data, fit, network, hyper[network], config, seed + 1000 * n + 17 + k)
-                p[network][val_idx] = predict(model, *tensors(data, val, scaler)[:2])
+                model = fit_ensemble(data, fit, network, hyper[network], config, seed + 1000 * n + 17 + k)
+                p[network][val_idx] = model.predict(*tensors(data, val, model.scaler)[:2])
         for name, features in (("lightgbm_summary", summary_features), ("lightgbm_cells", cell_features)):
             if name in models:
                 X = features(data, fit)
@@ -325,9 +329,19 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
                         out["strata"][name][f"{arm}/{model}"] = {"auc": float(roc_auc_score(y_test[g], q)),
                                                                  "log_loss": float(log_loss(y_test[g], q, labels=[0, 1]))}
 
+    out["members"] = {}
+
+    def networks(arm: str, source: ChronicDataset, cfg: dict[str, Any] = config):
+        """``_networks``, with each network's single members scored under ``<arm>/<network>`` (D56)."""
+        found: dict[str, np.ndarray] = {}
+        p, hyper = _networks(source, train, test, cfg, seed, members=found)
+        for network, member_p in found.items():
+            out["members"][f"{arm}/{network}"] = member_metrics(y_test, member_p)
+        return p, hyper
+
     start = time.perf_counter()
     p_bench, tuning, _ = fit_benchmarks(data, train, test, config, seed, inner, only=ORIGINAL_BENCHMARKS)
-    p_net, hyper = _networks(data, train, test, config, seed)
+    p_net, hyper = networks("original", data)
     original = {**p_bench, **p_net}
     score("original", original)
     out["hyperparameters"]["original"] = hyper
@@ -337,7 +351,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
         for k, how in enumerate(spec["time_order"]["arms"]):
             start = time.perf_counter()
             shuffled = time_shuffled(data, how, np.random.default_rng(seed + 41 + k))
-            p, out["hyperparameters"][f"time_{how}"] = _networks(shuffled, train, test, config, seed)
+            p, out["hyperparameters"][f"time_{how}"] = networks(f"time_{how}", shuffled)
             if how in spec["time_order"].get("benchmark_arms", ["person"]) and spec["time_order"]["benchmarks"]:
                 p_b, _, _ = fit_benchmarks(shuffled, train, test, config, seed, inner,
                                            only=tuple(spec["time_order"]["benchmarks"]))
@@ -351,7 +365,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
             start = time.perf_counter()
             arm = f"{row_spec['row']}_{how}"
             varied = row_variant(data, row_spec["row"], how, np.random.default_rng(seed + 61 + k))
-            p, out["hyperparameters"][arm] = _networks(varied, train, test, config, seed)
+            p, out["hyperparameters"][arm] = networks(arm, varied)
             if row_spec["benchmarks"]:
                 p_b, _, _ = fit_benchmarks(varied, train, test, config, seed, inner, only=tuple(row_spec["benchmarks"]))
                 p.update(p_b)
@@ -363,7 +377,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
         for k, how in enumerate(group_spec["arms"]):
             start = time.perf_counter()
             varied = rows_variant(data, group_spec["rows"], how, np.random.default_rng(seed + 71 + k))
-            p, out["hyperparameters"][f"ses_{how}"] = _networks(varied, train, test, config, seed)
+            p, out["hyperparameters"][f"ses_{how}"] = networks(f"ses_{how}", varied)
             if group_spec["benchmarks"]:
                 p_b, _, _ = fit_benchmarks(varied, train, test, config, seed, inner, only=tuple(group_spec["benchmarks"]))
                 p.update(p_b)
@@ -373,7 +387,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
     if "inputs" in parts:
         start = time.perf_counter()
         bare = image_only(data)
-        p, out["hyperparameters"]["image_only"] = _networks(bare, train, test, config, seed)
+        p, out["hyperparameters"]["image_only"] = networks("image_only", bare)
         p_b, _, _ = fit_benchmarks(bare, train, test, config, seed, inner, only=tuple(spec["inputs"]["benchmarks"]))
         score("image_only", {**p_b, **p})
         model, best, _ = tune_lightgbm(static_features(data, train), y_train, inner, config, seed)
@@ -400,8 +414,7 @@ def comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: n
 
     if "format" in parts:  # D53: the same information, not as an image
         start = time.perf_counter()
-        p, out["hyperparameters"]["format"] = _networks(data, train, test, {**config, "networks": spec["format"]["networks"]},
-                                                        seed)
+        p, out["hyperparameters"]["format"] = networks("format", data, {**config, "networks": spec["format"]["networks"]})
         score("format", p)
         out["seconds"]["format"] = time.perf_counter() - start
     return out
@@ -479,6 +492,10 @@ def summarise(per_fold: list[dict[str, Any]], config: dict[str, Any]) -> dict[st
                                 for name, w in per_fold[0]["stack_weights"].items()}
         out["inner_auc"] = {m: float(np.mean([f["inner_metrics"][m]["auc"] for f in per_fold]))
                             for m in per_fold[0]["inner_metrics"]}
+    member_keys = set.intersection(*(set(f.get("members", {})) for f in per_fold))
+    if member_keys:  # D56: each network's members scored alone, against metrics_mean's ensemble
+        out["members_mean"] = {k: {m: float(np.mean([f["members"][k]["metrics_mean"][m] for f in per_fold]))
+                                   for m in per_fold[0]["members"][k]["metrics_mean"]} for k in sorted(member_keys)}
     return out
 
 

@@ -48,7 +48,7 @@ from sklearn.metrics import log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from utils.data_analysis_04_hrs_chronic_cnn import classification_metrics, household_folds, seed_for
+from utils.data_analysis_04_hrs_chronic_cnn import classification_metrics, household_folds, member_metrics, seed_for
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import fit_benchmarks
 from utils.data_analysis_04_hrs_chronic_cnn_comparisons import _networks, comparisons_fold, paired_gap, summarise
 from utils.shared_hrs_chronic import ChronicDataset
@@ -196,7 +196,9 @@ def bcs70_comparisons_fold(data: ChronicDataset, fold: int, train: np.ndarray, t
             start = time.perf_counter()
             arm = f"{prefix}_{how}"
             varied = childhood_variant(data, rows, how, child["until"], np.random.default_rng(seed + 81 + k))
-            p, out["hyperparameters"][arm] = _networks(varied, train, test, config, seed)
+            members: dict[str, np.ndarray] = {}
+            p, out["hyperparameters"][arm] = _networks(varied, train, test, config, seed, members=members)
+            out["members"].update({f"{arm}/{net}": member_metrics(y_test, q) for net, q in members.items()})
             if child["benchmarks"]:
                 p_b, _, _ = fit_benchmarks(varied, train, test, config, seed, inner, only=tuple(child["benchmarks"]))
                 p.update(p_b)

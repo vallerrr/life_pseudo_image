@@ -13,6 +13,11 @@ through: metrics and per-cell means over at least ``min_cell`` people (D22).
   image bin by bin (D24). The benchmarks they must beat -- static, summary, age-window
   and elastic-net logistic regressions, and tuned LightGBM on a snapshot, summaries
   and every cell -- live in ``data_analysis_04_hrs_chronic_cnn_benchmarks`` (D29).
+* **Fits** (D56). Each network is a K-fold ensemble (``training.ensemble_folds``): K members,
+  each trained on all but one household fold of the training set and early-stopped on that
+  fold, P(case) their mean; so every training household is learnt from, as the benchmarks'
+  final refits use all of it. Each member is also scored alone. ``ensemble_folds: 1`` is
+  the single network, early-stopped on a held-out 20%, of every run before D56.
 * **Activation maps.** Grad-CAM on the encoder's last layer: the gradient of the logit,
   averaged over each feature map, weights the maps, and the positive part of the sum
   is the cell's activation (Selvaraju et al.). Padding keeps the last layer on the
@@ -504,36 +509,168 @@ def _split_for_stopping(data: ChronicDataset, rows: np.ndarray, fraction: float,
     return rows[fit_idx], rows[stop_idx]
 
 
-def _fit_network(data: ChronicDataset, rows: np.ndarray, network: str, hyper: dict[str, Any], config: dict[str, Any],
-                 seed: int, y_override: np.ndarray | None = None):
-    """Scale on ``rows``, hold out households for early stopping, train."""
-    scaler = fit_scaler(data, rows, image_scaling(config, network))
-    fit_rows, stop_rows = _split_for_stopping(data, rows, config["training"]["early_stop_fraction"], seed)
+def _train(data: ChronicDataset, fit_rows: np.ndarray, stop_rows: np.ndarray, scaler: Scaler, network: str,
+           hyper: dict[str, Any], config: dict[str, Any], seed: int, labels: np.ndarray | None = None):
+    """Train on ``fit_rows``, early-stop on ``stop_rows``; ``labels`` (length ``data.n``) replaces ``data.y``."""
     train_t, stop_t = tensors(data, fit_rows, scaler), tensors(data, stop_rows, scaler)
-    if y_override is not None:  # shuffled labels, aligned to ``rows``
-        lookup = dict(zip(rows, y_override))
-        train_t = (*train_t[:2], torch.tensor([lookup[r] for r in fit_rows], dtype=torch.float32))
-        stop_t = (*stop_t[:2], torch.tensor([lookup[r] for r in stop_rows], dtype=torch.float32))
+    if labels is not None:
+        train_t = (*train_t[:2], torch.from_numpy(labels[fit_rows].astype(np.float32)))
+        stop_t = (*stop_t[:2], torch.from_numpy(labels[stop_rows].astype(np.float32)))
     architecture = config["networks"][network]["architecture"]
     if architecture.get("type", network) == "records" and data.bin_ages is not None:  # BCS70: the sweeps' ages
         architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
     model, epochs, _ = fit_classifier(
         train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]),
     )
+    return model, epochs
+
+
+def _labels(data: ChronicDataset, rows: np.ndarray, y_override: np.ndarray | None) -> np.ndarray | None:
+    """``data.y`` with ``rows`` set to ``y_override`` (aligned to ``rows``); None when there is none."""
+    if y_override is None:
+        return None
+    labels = data.y.astype(np.float32)
+    labels[rows] = y_override
+    return labels
+
+
+def _fit_network(data: ChronicDataset, rows: np.ndarray, network: str, hyper: dict[str, Any], config: dict[str, Any],
+                 seed: int, y_override: np.ndarray | None = None, split_seed: int | None = None):
+    """One network: scale on ``rows``, hold out ``early_stop_fraction`` of its households for early
+    stopping, train on the rest. ``split_seed`` (default ``seed``) draws the held-out households and
+    ``seed`` the weights, so a seed refit can keep the split (D31, D56)."""
+    scaler = fit_scaler(data, rows, image_scaling(config, network))
+    fit_rows, stop_rows = _split_for_stopping(data, rows, config["training"]["early_stop_fraction"],
+                                              seed if split_seed is None else split_seed)
+    model, epochs = _train(data, fit_rows, stop_rows, scaler, network, hyper, config, seed, _labels(data, rows, y_override))
     return model, scaler, epochs
 
 
+# --- the K-fold ensemble (D56) ------------------------------------------------------------
+MEMBER_STRIDE = 104_729  # member k's seed is seed + k * MEMBER_STRIDE, so member 0 keeps the single fit's seed
+
+
+def ensemble_size(config: dict[str, Any]) -> int:
+    """Members per network fit: ``training.ensemble_folds``; 1 is the single network of every run before D56."""
+    return int(config["training"].get("ensemble_folds", 1))
+
+
+def ensemble_splits(data: ChronicDataset, rows: np.ndarray, k: int, seed: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """``k`` household folds of ``rows``, stratified on the outcome, as (fit, stop) row pairs: every household
+    is in exactly one stop part and in the other ``k - 1`` fit parts.
+
+    ``k`` is capped at the households holding the rarer class (at least 2), so a small learning-curve
+    share keeps a case in every stop part where it can.
+    """
+    y, house = data.y[rows], data.household[rows]
+    rarer = min(np.unique(house[y == c]).size for c in (0, 1))
+    k = max(2, min(k, rarer, np.unique(house).size))
+    return [(rows[f], rows[s]) for f, s in household_folds(y, house, k, seed)]
+
+
+@dataclass
+class Ensemble:
+    """One network fitted ``len(members)`` times on one shared scaler; P(case) is the members' mean.
+
+    Expected Gradients is linear in the explained output, so the ensemble's map is the mean of
+    its members' maps when every member uses the same baselines and path samples (same seed).
+    """
+
+    members: list[nn.Module]
+    scaler: Scaler
+    epochs: list[int]
+
+    def member_predictions(self, image: torch.Tensor, static: torch.Tensor) -> np.ndarray:
+        """``(members, n)`` P(case)."""
+        return np.stack([predict(m, image, static) for m in self.members])
+
+    def predict(self, image: torch.Tensor, static: torch.Tensor) -> np.ndarray:
+        return self.member_predictions(image, static).mean(axis=0)
+
+    def expected_gradients(self, image: torch.Tensor, static: torch.Tensor, baselines: torch.Tensor, n_samples: int,
+                           seed: int) -> np.ndarray:
+        """EG of the ensemble's P(case): the mean of the members' maps, one member in memory at a time."""
+        total = 0
+        for m in self.members:
+            total = total + expected_gradients(m, image, static, baselines, n_samples, seed, target=torch.sigmoid)
+        return (total / len(self.members)).astype(np.float32)
+
+    @property
+    def convolutional(self) -> bool:
+        return hasattr(self.members[0], "features")
+
+    def grad_cam(self, image: torch.Tensor, static: torch.Tensor) -> np.ndarray:
+        """The members' Grad-CAM maps, averaged per person."""
+        return (sum(grad_cam(m, image, static) for m in self.members) / len(self.members)).astype(np.float32)
+
+    def randomised(self, seed: int) -> Ensemble:
+        """Every member's weights re-drawn (``randomised_copy``), each with its own seed."""
+        return Ensemble([randomised_copy(m, seed + k * MEMBER_STRIDE) for k, m in enumerate(self.members)],
+                        self.scaler, self.epochs)
+
+
+def fit_ensemble(data: ChronicDataset, rows: np.ndarray, network: str, hyper: dict[str, Any], config: dict[str, Any],
+                 seed: int, y_override: np.ndarray | None = None) -> Ensemble:
+    """``ensemble_size(config)`` networks, each trained on all but one household fold of ``rows`` and
+    early-stopped on that fold, so every household trains ``K - 1`` members and stops one (D56).
+
+    One scaler, fitted on all of ``rows``, serves every member, so the members read the same tensors
+    and share Expected Gradients baselines. With ``ensemble_folds: 1``, the single network of every
+    run before D56 (``_fit_network``), seed for seed.
+    """
+    if ensemble_size(config) == 1:
+        model, scaler, epochs = _fit_network(data, rows, network, hyper, config, seed, y_override)
+        return Ensemble([model], scaler, [epochs])
+    scaler = fit_scaler(data, rows, image_scaling(config, network))
+    labels = _labels(data, rows, y_override)
+    members, epochs = [], []
+    for k, (fit_rows, stop_rows) in enumerate(ensemble_splits(data, rows, ensemble_size(config), seed)):
+        model, best = _train(data, fit_rows, stop_rows, scaler, network, hyper, config, seed + k * MEMBER_STRIDE, labels)
+        members.append(model)
+        epochs.append(best)
+    return Ensemble(members, scaler, epochs)
+
+
+def member_metrics(y: np.ndarray, member_p: np.ndarray) -> dict[str, Any]:
+    """Each member scored alone on the test fold: their mean metrics, and each member's AUC (D56).
+
+    Set against the ensemble's own metrics, this separates what averaging adds from what the
+    members reach on their own.
+    """
+    scored = [classification_metrics(y, p) for p in member_p]
+    return {"n": len(scored), "auc": [s["auc"] for s in scored],
+            "metrics_mean": {m: float(np.mean([s[m] for s in scored])) for m in scored[0]}}
+
+
+def members_mean(per_fold: list[dict[str, Any]], networks) -> dict[str, dict[str, float]]:
+    """Over folds, each network's mean single-member metrics (``run_fold``'s ``<network>/members``)."""
+    return {net: {m: float(np.mean([f[net]["members"]["metrics_mean"][m] for f in per_fold]))
+                  for m in per_fold[0][net]["members"]["metrics_mean"]}
+            for net in networks if "members" in per_fold[0].get(net, {})}
+
+
 def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int) -> tuple[dict[str, Any], list]:
-    """Pick hyperparameters by mean inner-fold log loss. Inner scores are never reported as results."""
+    """Pick hyperparameters by mean inner-fold log loss. Inner scores are never reported as results.
+
+    Each inner fit trains on its fit part and early-stops on its validation part, as LightGBM's
+    tuning does (D56). With ``ensemble_folds: 1`` the fit part is split again for early stopping,
+    as in every run before D56.
+    """
     grid = _grid(config["networks"][network]["grid"])
     if len(grid) == 1:
         return grid[0], []
     inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed)
+    legacy = ensemble_size(config) == 1
     scores = []
     for g, hyper in enumerate(grid):
         losses = []
         for k, (fit_idx, val_idx) in enumerate(inner):
-            model, scaler, _ = _fit_network(data, rows[fit_idx], network, hyper, config, seed + 7919 * (g + 1) + k)
+            fit_seed = seed + 7919 * (g + 1) + k
+            if legacy:
+                model, scaler, _ = _fit_network(data, rows[fit_idx], network, hyper, config, fit_seed)
+            else:
+                scaler = fit_scaler(data, rows[fit_idx], image_scaling(config, network))
+                model, _ = _train(data, rows[fit_idx], rows[val_idx], scaler, network, hyper, config, fit_seed)
             val_t = tensors(data, rows[val_idx], scaler)
             losses.append(log_loss(val_t[2].numpy(), np.clip(predict(model, *val_t[:2]), 1e-6, 1 - 1e-6), labels=[0, 1]))
         scores.append({**hyper, "inner_log_loss": float(np.mean(losses))})
@@ -546,7 +683,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
     Map names are ``<network>/<kind>/<group>``: kinds ``gradcam`` (CNN only),
-    ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``.
+    ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
+    a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means).
     """
     seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
     y_train, y_test = data.y[train], data.y[test]
@@ -572,11 +710,14 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         start = time.perf_counter()
         net_seed = seed + 1000 * n
         hyper, inner_scores = tune(data, train, network, config, net_seed)
-        model, scaler, epochs = _fit_network(data, train, network, hyper, config, net_seed + 1)
+        model = fit_ensemble(data, train, network, hyper, config, net_seed + 1)
+        scaler = model.scaler
         image, static_t, _ = tensors(data, test, scaler)
-        predictions[network] = predict(model, image, static_t)
+        member_p = model.member_predictions(image, static_t)
+        predictions[network] = member_p.mean(axis=0)
         out["metrics"][network] = classification_metrics(y_test, predictions[network])
-        out[network] = {"hyperparameters": hyper, "best_epoch": epochs, "inner_scores": inner_scores}
+        out[network] = {"hyperparameters": hyper, "best_epoch": model.epochs, "inner_scores": inner_scores,
+                        "members": member_metrics(y_test, member_p)}
         if scaler.image.method != "cell_z":  # per-channel; min and max are one person's values and stay local (D22)
             out[network]["image_scaling"] = {"method": scaler.image.method, **{
                 k: v for k, v in scaler.image.stats().items() if k not in ("minimum", "maximum")}}
@@ -585,12 +726,11 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         start = time.perf_counter()
         baselines = tensors(data, train, scaler)[0][baseline_rows]
 
-        def attributions(m) -> dict[str, np.ndarray]:
-            eg = expected_gradients(m, image[explain], static_t[explain], baselines, att["n_samples"], net_seed + 3,
-                                    target=torch.sigmoid)
+        def attributions(m: Ensemble) -> dict[str, np.ndarray]:
+            eg = m.expected_gradients(image[explain], static_t[explain], baselines, att["n_samples"], net_seed + 3)
             found = {"eg_signed": eg, "eg_abs": np.abs(eg)}
-            if hasattr(m, "features"):  # every convolutional network: Grad-CAM needs conv layers
-                found["gradcam"] = grad_cam(m, image[explain], static_t[explain])
+            if m.convolutional:  # every convolutional network: Grad-CAM needs conv layers
+                found["gradcam"] = m.grad_cam(image[explain], static_t[explain])
             return found
 
         found = attributions(model)
@@ -615,10 +755,10 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
                 )
 
         if config["sanity"]["param_random"]:
-            compare("param_random", randomised_copy(model, net_seed + 4))
+            compare("param_random", model.randomised(net_seed + 4))
         if fold in config["sanity"]["label_random_folds"]:
             shuffled = np.random.default_rng(seed + 5).permutation(y_train)  # one permutation for every network
-            shuffled_model, _, _ = _fit_network(data, train, network, hyper, config, net_seed + 6, y_override=shuffled)
+            shuffled_model = fit_ensemble(data, train, network, hyper, config, net_seed + 6, y_override=shuffled)
             compare("label_random", shuffled_model)
         out["seconds"][f"{network}_maps"] = time.perf_counter() - start
     if data.label_age is not None:  # the canvas test: does a model beat age within an age band?

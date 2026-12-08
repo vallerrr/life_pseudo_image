@@ -73,6 +73,7 @@ paper claims (question 12).
 | D53 | Format test, HRS and BCS70: the same cells as a flat vector (MLP) and as observed records (GRU with age and gap) against the image's networks (`format` part and profiles) | `method` |
 | D54 | New HRS outcomes at the status interview: stroke, dementia (`RwDEMENE`, waves 10+), ever any ADL difficulty (`RwADL5A` ≥ 1), with cancer; dementia also at 82–84; `new_outcomes` profiles | `method` |
 | D55 | Life patterns: persistent risk factors counted (accumulation) and sudden changes dated by age window (sensitive period), against each model's out-of-fold risk, concordance and AUC; HRS 6-year death, BCS70 degree by 34; `patterns` command | `method` |
+| D56 | Every network fit is a K-fold ensemble (`training.ensemble_folds: 5`): K members, each trained on all but one household fold and early-stopped on it, P(case) and EG their means, each member also scored alone (`members_mean`); tuning early-stops on the inner validation fold. Stability stays single-network with one split for all seeds; pathways' replicates are ensembles. `ensemble_folds: 1` = every run before D56. Built, not run | `method` |
 
 ## 2. Ledger
 
@@ -89,7 +90,7 @@ HRS rows dated before 2026-11-09 come from the v1 file with the D23/D25 design; 
 | realized attrition, range over scenarios | 0.2969–0.3030 (target 0.30) | D03 | 2026-08-29 |
 | missing cell fraction, range over scenarios | 0.4549–0.4565 | D02 | 2026-08-29 |
 | generation time per scenario at N = 10,000 | 1.25–1.51 s | — | 2026-08-29 |
-| unit tests passing (all suites) | 169 / 169 | D08, D09, D18, D22–D55 | 2026-12-08 |
+| unit tests passing (all suites) | 179 / 179 | D08, D09, D18, D22–D56 | 2026-12-08 |
 | true-hazard ceiling, `critical_period`, AUC at bin 20 / C-index / interval NLL | 0.710 / 0.659 / 0.110 | D08 | 2026-10-14 |
 | cohort + sex alone (true coefficients), `critical_period`, AUC at bin 20 | 0.599 | D08 | 2026-10-14 |
 | CNN `study` shard time on Apple GPU, N = 2k / 5k / 10k / 20k (fold 0, upper bound) | 49 / 124 / 211 / 498 s | D09 | 2026-10-14 |
@@ -277,6 +278,12 @@ A result that contradicts a row here is reporting a bug until proven otherwise.
    or calibrate them better than LightGBM summary, more than among the rest? Settled by `make hrs-patterns` (6-year
    death, about 45 min) and `make bcs70-patterns` (degree by 34, about 20 min), each report read into the ledger. If
    either shows a pattern-specific gap, run the same test on a second outcome per cohort (e.g. new depression, disabled_51).
+
+25. **Did the networks' 20% training handicap cause any tie or deficit?** (D56, built 2026-12-08, not run.) Up to D55
+   every network learnt from 80% of the outer training fold, tuned on 53.3%, while the benchmarks refit on all of
+   it; D32's slopes put the cost at ~0.002–0.008 AUC. Every ledger row up to here is the single-network baseline.
+   Settled by an ensemble run whose benchmark AUCs equal the ledger's, read for `members_mean` against the ledger
+   network and for the ensemble's gain. Which run, and on which folds, is `todo.md` A0's decision, made first.
 
 ## 4. Possible extensions
 

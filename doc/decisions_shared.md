@@ -1810,3 +1810,91 @@ the later window. Detection rises with the number of observations: people with m
 event, and `none` holds more of the sparsely observed; each group's mean observed bins is reported to show it. Binary rows that
 fluctuate between waves (vigorous activity) make some events noise. `any` pools eight events, so its `none` is small.
 The windows and the sensitive period are fixed here, before any result is read.
+
+## D56 — Networks fitted as K-fold ensembles on every training household; tuning early-stops on the inner validation fold
+
+**Date:** 2026-12-08. **Status:** active (built, not run). **Builds on:** D29, D31, D32, D35, D40. **Scope:** `04`, `05`.
+
+**Why.** Every network up to D55 learnt from 80% of the outer training fold. `_fit_network` held out 20% of the
+households for early stopping and never refitted, while every benchmark refits on the whole fold (D29; only the
+untuned sklearn boosting keeps back 10% for its own early stopping). Inside `tune()` the inner fit part was split again,
+so the networks were tuned on 2/3 × 0.8 = 53.3% of the outer fold against LightGBM's 66.7%. D40's `inner_predictions`
+carried the same gap into the stack weights. D32's slopes (+0.005 to +0.026 AUC per doubling at full size) put the cost
+of 0.8 N at log2(1.25) = 0.32 doublings, about 0.002–0.008 AUC. That is inside the ±0.005–0.015 margins on which ties and
+deficits have been read. D32's own x-axis overstates the networks' N by the same 0.32 doublings. Small outcomes also
+early-stopped on few cases (dementia at 74–76: about 35). This also does `todo.md` A1's seed ensemble.
+
+**Decision.**
+* **Fit.** `training.ensemble_folds` (K; default 5, smoke profiles 2). A network fit is K members. Member k trains on
+  every household fold of the training rows but fold k and early-stops on fold k (`ensemble_splits`: stratified on the
+  outcome, grouped by household). Every training household so trains K − 1 members and stops one. K is capped at the
+  number of households holding the rarer class (at least 2), for small learning-curve shares. One scaler, fitted on all
+  training rows, serves every member. The folds are drawn from the fit's seed; member k's weights from that seed
+  + k × 104,729, so member 0 keeps the single fit's seed.
+* **Output.** P(case) is the mean of the members' probabilities. Expected Gradients of the ensemble is the mean of the
+  members' maps with the same baselines and path samples. This is exact, because EG is linear in the explained output
+  (tested against EG of one network that averages the members). Grad-CAM is the mean of the members' maps. Sanity
+  controls: `param_random` re-draws every member; `label_random` fits a whole ensemble on the shuffled labels.
+* **Members alone.** Each member is also scored on the test fold. Per fold, `<network>/members` holds n, each member's
+  AUC and their mean metrics, and `best_epoch` becomes a list. `run` reports `members_mean`. `comparisons` summaries
+  report `members_mean` for every arm that fits networks. Learning-curve units carry `members`. Each member learns from
+  (K − 1)/K of the households, 80% at K = 5 as the old single network did, so the members' mean is close to that
+  network, and the ensemble's lead over it is what using every household through averaging adds. That answers the
+  question of five networks against one LightGBM. The design cannot split that lead into "all the data" and "variance
+  reduction".
+* **Tuning.** With K > 1, each inner fit trains on its whole fit part and early-stops on its validation part, as
+  `tune_lightgbm` does. Its scaler is fitted on the fit part. The inner log loss is then slightly optimistic, as
+  LightGBM's is. That bias touches only which grid point wins, never a reported number.
+* **Where.** The `run` command and every profile that uses it (kernels, scaling, ages, new outcomes, BCS70); `comparisons`
+  (every part, including D40's `inner_predictions`, D53's `format`, BCS70 childhood); `patterns`; the learning curve
+  (each share's ensemble uses all of that share's households); `subgroups`.
+* **Two exceptions.**
+  * **`stability` (D31) stays on single networks** (`early_stop_fraction`), because its seed floor is one network's.
+    Its seed refits and row-order refits now early-stop on the same held-out households (seed 0's, `split_seed`), so
+    seeds differ only in initial weights and batch order. Before, seeds 1+ drew new splits while the row-order refits
+    shared seed 0's, which widened the seed floor relative to the row-order comparison.
+  * **`pathways` (D35):** the run's maps are now ensemble maps, so each seed replicate is a whole ensemble refitted
+    with a new seed (new household folds, new weights), like for like with the maps it tests.
+* **Reproducibility.** `ensemble_folds: 1` reproduces every run before D56 seed for seed, tuning included (tested). The
+  ledger's rows stand as the single-network baseline and are not overwritten.
+* **Simulation track** (analysis 02, `_fit_on`) is unchanged while paused (`todo.md` D).
+
+**Cost.** Training per outer fold, 4 grid points × 3 inner folds: from 12 × 0.533 + 0.8 = 7.2 to 12 × 0.667 + 5 × 0.8 =
+12.0 fold-equivalents, about 1.65×. Expected Gradients and Grad-CAM cost K× (in `run`, `subgroups` and `pathways`), and
+so does the `label_random` refit. Pathways' seed replicates cost K× too. On the fixtures the test suite went from 5.5
+to 6.6 min.
+
+**Reading.** On a first run of an outcome already read, three numbers in the report:
+1. The benchmark AUCs equal the ledger's (folds and benchmarks unchanged).
+2. Each network's `members_mean` is close to its ledger AUC (same 80% share; only tuning and the stop set changed).
+3. `metrics_mean` for the network shows the ensemble's gain in AUC and log loss.
+
+A tie or deficit that closes by more than its fold-paired interval was, at least in part, the handicap.
+
+**Check.** `tests/test_ensemble.py`:
+* every household is in exactly one stop part and K − 1 fit parts, never split, with a case in each stop part;
+* K is capped at the rarer class's households;
+* `tune()` trains on each whole inner fit part and stops on its validation part with K > 1, and splits again with
+  K = 1;
+* one member reproduces `_fit_network` exactly;
+* shuffled labels reach every member;
+* ensemble P(case), EG and Grad-CAM equal the members' means, and EG equals EG of the averaged network;
+* the parameter-randomised ensemble re-draws every member;
+* `member_metrics` and `members_mean`;
+* a `split_seed` keeps the held-out households across seed refits.
+
+Every fixture test passes with the new report fields: HRS run, comparisons, patterns, subgroups, pathways, stability
+and learning curve, and BCS70 comparisons and patterns. `make bcs70-smoke` (BCS70 `run`) passes too. No per-person
+array reaches a report.
+
+**Caveat.** The outer test folds have been read many times (D29–D55). A rerun on them tests whether the handicap
+explained a gap; it is not a tuned result, and `todo.md` A0's lockbox decides how anything after it is reported. The
+shared scaler has seen each member's stop households (means and SDs only, never the test fold), as the single network's
+scaler saw its held-out 20%.
+
+**Alternative rejected.**
+1. Refitting one network on 100% for the mean inner best epoch, as LightGBM refits for its mean best tree count: SGD to
+   a fixed epoch count with no loss to watch is fragile at a new N. It needs the steps or the schedule matched, and it
+   leaves one noisy network.
+2. A scaler per member: a little cleaner, but members would read different tensors, so EG baselines and the deletion
+   test would no longer be shared.

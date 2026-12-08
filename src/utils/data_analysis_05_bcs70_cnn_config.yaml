@@ -140,7 +140,7 @@ profiles:
         records:
           architecture: {type: records, layers: 1, bidirectional: true}
           grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
-    training: {batch_size: 256, max_epochs: 4, patience: 2, early_stop_fraction: 0.2}
+    training: {batch_size: 256, max_epochs: 4, patience: 2, ensemble_folds: 2, early_stop_fraction: 0.2}
     attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}
     benchmarks:
       windows: [[0, 17], [17, 35], [35, 60]]

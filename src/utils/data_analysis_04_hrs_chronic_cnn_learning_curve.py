@@ -25,10 +25,10 @@ from typing import Any
 import numpy as np
 
 from utils.data_analysis_04_hrs_chronic_cnn import (
-    _fit_network,
     classification_metrics,
+    fit_ensemble,
     household_folds,
-    predict,
+    member_metrics,
     tensors,
     tune,
 )
@@ -66,7 +66,8 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
             rows, order = household_subsample(train, data.household, share, rng, order)
             rows = np.sort(rows)
             record: dict[str, Any] = {"fold": fold, "repeat": repeat, "share": share, "n_train": int(len(rows)),
-                                      "train_cases": int(data.y[rows].sum()), "metrics": {}, "hyperparameters": {}}
+                                      "train_cases": int(data.y[rows].sum()), "metrics": {}, "hyperparameters": {},
+                                      "members": {}}
             if spec["benchmarks"]:
                 inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed + 7)
                 predictions, _, _ = fit_benchmarks(data, rows, test, config, seed, inner, only=tuple(spec["benchmarks"]))
@@ -75,9 +76,10 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
             for n, network in enumerate(config["networks"]):
                 net_seed = seed + 1000 * n  # as run_fold, so the 100% point repeats the run's seeds
                 hyper, _ = tune(data, rows, network, config, net_seed)
-                model, scaler, _ = _fit_network(data, rows, network, hyper, config, net_seed + 1)
-                image, static, _ = tensors(data, test, scaler)
-                record["metrics"][network] = classification_metrics(y_test, predict(model, image, static))
+                model = fit_ensemble(data, rows, network, hyper, config, net_seed + 1)  # all of the share (D56)
+                member_p = model.member_predictions(*tensors(data, test, model.scaler)[:2])
+                record["metrics"][network] = classification_metrics(y_test, member_p.mean(axis=0))
+                record["members"][network] = member_metrics(y_test, member_p)["metrics_mean"]
                 record["hyperparameters"][network] = hyper
             record["seconds"] = time.perf_counter() - start
             records.append(record)

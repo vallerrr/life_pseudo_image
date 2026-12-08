@@ -30,12 +30,10 @@ import warnings
 from typing import Any
 
 import numpy as np
-import torch
 from scipy import stats
 from sklearn.metrics import roc_auc_score
 
-from utils.data_analysis_02_pseudo_image_cnn_model import expected_gradients
-from utils.data_analysis_04_hrs_chronic_cnn import _fit_network, household_folds, predict, tensors, tune
+from utils.data_analysis_04_hrs_chronic_cnn import fit_ensemble, household_folds, tensors, tune
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import _last_values, fit_benchmarks
 from utils.shared_hrs_chronic import ChronicDataset
 
@@ -43,7 +41,8 @@ from utils.shared_hrs_chronic import ChronicDataset
 # --- per fold: out-of-fold predictions and maps (stay local) ------------------------------------
 def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
                      seed: int, benchmarks: list[str] | None = None) -> dict[str, Any]:
-    """Every model's P(case) on ``test`` and each network's signed EG map of every test person."""
+    """Every model's P(case) on ``test`` and each network's signed EG map of every test person; each network is
+    the run's ensemble (D56), its map the mean of its members'."""
     benchmarks = config["subgroups"]["benchmarks"] if benchmarks is None else benchmarks
     inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
     p, _, _ = fit_benchmarks(data, train, test, config, seed, inner, only=tuple(benchmarks))
@@ -55,12 +54,11 @@ def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, 
     for n, network in enumerate(config["networks"]):
         net_seed = seed + 1000 * n  # as run_fold: the same fits as the run
         hyper[network], _ = tune(data, train, network, config, net_seed)
-        model, scaler, _ = _fit_network(data, train, network, hyper[network], config, net_seed + 1)
-        image, static_t, _ = tensors(data, test, scaler)
-        p[network] = predict(model, image, static_t)
-        baselines = tensors(data, train, scaler)[0][baseline_rows]
-        eg[network] = expected_gradients(model, image, static_t, baselines, att["n_samples"], net_seed + 3,
-                                         target=torch.sigmoid)
+        model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
+        image, static_t, _ = tensors(data, test, model.scaler)
+        p[network] = model.predict(image, static_t)
+        baselines = tensors(data, train, model.scaler)[0][baseline_rows]
+        eg[network] = model.expected_gradients(image, static_t, baselines, att["n_samples"], net_seed + 3)
     return {"p": p, "eg": eg, "hyperparameters": hyper, "baseline_rows": baseline_rows}
 
 

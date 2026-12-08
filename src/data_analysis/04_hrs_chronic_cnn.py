@@ -65,6 +65,7 @@ from utils.data_analysis_04_hrs_chronic_cnn import (  # noqa: E402
     kernel_auc_figure,
     kernel_map_figure,
     map_figure,
+    members_mean,
     run_fold,
     seed_for,
 )
@@ -235,7 +236,9 @@ def run(args, config: dict[str, Any]) -> None:
                 result["n_test"] = report.count(len(test))
                 result["test_cases"] = report.count(int(data.y[test].sum()))
                 per_fold.append(result)
-                aucs = ", ".join(f"{net} auc {result['metrics'][net]['auc']:.3f}" for net in config["networks"])
+                aucs = ", ".join(f"{net} auc {result['metrics'][net]['auc']:.3f} "
+                                 f"(members {result[net]['members']['metrics_mean']['auc']:.3f})"
+                                 for net in config["networks"])
                 print(f"{condition} fold {fold}: {aucs}, {time.perf_counter() - fold_start:.0f} s", flush=True)
             for result in per_fold:  # the age-band head counts through suppression
                 for band in result.get("auc_by_age", {}).values():
@@ -250,6 +253,7 @@ def run(args, config: dict[str, Any]) -> None:
                 model: {m: float(np.mean([f["metrics"][model][m] for f in per_fold])) for m in per_fold[0]["metrics"][model]}
                 for model in models
             })
+            report.add(f"{section}/members_mean", members_mean(per_fold, config["networks"]))  # D56: members alone
             means = {name: report.mean_map(maps.sums[name], maps.counts[name]) for name in maps.sums}
             nested: dict[str, Any] = {}
             for name, value in means.items():

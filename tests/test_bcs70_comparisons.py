@@ -183,6 +183,7 @@ def test_comparisons_command_on_the_fixture(data, tmp_path):
     assert "cognition_only_5/cnn - cognition_none/cnn" in gaps and "bmi_level/lightgbm_cells - original/lightgbm_cells" in gaps
     assert not any(k.startswith(("bmi_only_0", "bmi_only_5")) for k in gaps)
     assert "critical_0" in summary["lifecourse"]["against_saturated"]
+    assert {"original/cnn", "child_only_16/cnn", "format/records"} <= set(summary["members_mean"])  # D56
     fmt = summary["gaps"]["format"]
     for name in ("flat", "records"):
         assert {f"format/{name} - original/{m}" for m in ("cnn", "rnn", "lightgbm_cells")} <= set(fmt)

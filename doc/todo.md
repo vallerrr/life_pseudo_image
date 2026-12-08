@@ -18,6 +18,13 @@ Benchmarks stay as they are (decided 2026-12-01).
 
 ### A0. Protocol first, before any tuning run
 
+- [ ] **[owner] When D56 meets real data (2026-12-08).** Every outer fold has been read
+      (D29–D55). Either (a) one diagnostic run on an already-read outcome (6-year death, where
+      the CNN trailed most, or diabetes), only to confirm the fix: benchmark AUCs equal the
+      ledger's, `members_mean` near the old network, the ensemble's gain. Then freeze the full
+      section A recipe under fresh outer seeds or held-out tasks. Or (b) no read-fold run at
+      all; D56 goes straight into the frozen recipe. Decide before any D56 report is read.
+
 - [ ] **[owner]** Write the tuning decision: the search space, the trial budget, the lockbox and what counts
       as a win, e.g. "network minus best benchmark > 0 with the fold-paired 95% interval
       above zero on the lockbox, on at least k of 13 tasks". Fixed before any result is read.
@@ -41,7 +48,9 @@ Benchmarks stay as they are (decided 2026-12-01).
       loss: width, GRU layers (1–2), dropout (0–0.4), weight decay (1e-6–1e-2), learning rate,
       batch size, cosine / one-cycle schedule, attention pooling vs final state, how statics
       enter (head vs every step).
-- [ ] **Seed ensembles**: 5–10 seeds per fold, average the probabilities.
+- [ ] **Seed ensembles**: 5–10 seeds per fold, average the probabilities. *Partly done by D56:
+      every network is a 5-member K-fold ensemble (distinct folds and seeds). Left open: more
+      members, or several seeds per fold.*
 - [ ] **Regularisation for sparse panels**: random cell masking during training (mask set
       to 0), stochastic weight averaging, early stopping on inner AUC as well as loss.
 - [ ] Run on both cohorts (8 BCS70 tasks, 5 HRS outcomes); read dev results; then one
@@ -114,6 +123,10 @@ Benchmarks stay as they are (decided 2026-12-01).
 - [ ] **[owner] Q4 — how to run the study profile** (~147 h serially): as is, minimum
       scenario set, fewer replicates, tune once per cell, or a cluster.
 - [ ] **Q5 — is recovery testable at this signal strength?** (oracle gain 0.02–0.05 AUC).
+- [ ] **[build] Mirror D56 in analysis 02 before the `study` profile runs.** `_fit_on` in
+      `data_analysis_02_pseudo_image_cnn_job.py` holds out `early_stop_fraction` with
+      `train_test_split` and never refits, and its tuning splits each inner fold again. Apply
+      the same K-fold ensemble and inner-validation early stopping.
 
 ---
 

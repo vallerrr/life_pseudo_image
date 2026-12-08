@@ -12,7 +12,9 @@ The vectors are clustered with k-means for each ``k`` in the grid. A cluster is 
 pathway only if it recurs:
 
 * **seeds** - each fold's networks are refitted with other seeds (same tuned
-  hyperparameters, same baselines); the same cases' new maps are clustered again;
+  hyperparameters, same baselines); the same cases' new maps are clustered again. A
+  network is the run's ensemble (D56), so a replicate is a whole ensemble refitted with
+  a new seed: new household folds for its members and new initial weights;
 * **bootstrap** - k-means refitted on resampled cases, every case assigned to the
   nearest new centroid;
 * **folds** - each test fold's cases (one fold's model) are clustered on their own and
@@ -32,13 +34,11 @@ import warnings
 from typing import Any
 
 import numpy as np
-import torch
 from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score, silhouette_score
 
-from utils.data_analysis_02_pseudo_image_cnn_model import expected_gradients
-from utils.data_analysis_04_hrs_chronic_cnn import _fit_network, tensors
+from utils.data_analysis_04_hrs_chronic_cnn import fit_ensemble, tensors
 from utils.data_analysis_04_hrs_chronic_cnn_subgroups import (
     _feature_matrix,
     _label,
@@ -67,13 +67,12 @@ def fold_maps(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config:
         net_seed = seed + 1000 * n
         found["eg_seeds"][network] = []
         for s in range(1, spec["seeds"] + 1):
-            model, scaler, _ = _fit_network(data, train, network, found["hyperparameters"][network], config,
-                                            net_seed + 1 + SEED_STRIDE * s)
-            image, static_t, _ = tensors(data, cases, scaler)
-            baselines = tensors(data, train, scaler)[0][found["baseline_rows"]]
-            found["eg_seeds"][network].append(expected_gradients(
-                model, image, static_t, baselines, att["n_samples"], net_seed + 3 + SEED_STRIDE * s,
-                target=torch.sigmoid))
+            model = fit_ensemble(data, train, network, found["hyperparameters"][network], config,
+                                 net_seed + 1 + SEED_STRIDE * s)
+            image, static_t, _ = tensors(data, cases, model.scaler)
+            baselines = tensors(data, train, model.scaler)[0][found["baseline_rows"]]
+            found["eg_seeds"][network].append(model.expected_gradients(
+                image, static_t, baselines, att["n_samples"], net_seed + 3 + SEED_STRIDE * s))
     return found
 
 
