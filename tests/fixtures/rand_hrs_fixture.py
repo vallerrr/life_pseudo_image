@@ -119,6 +119,9 @@ COLUMN_WAVES: dict[str, tuple[int, ...]] = {
     "r{w}sleepwkn": _waves(6),
     "r{w}sleepwke": _waves(6),
     "r{w}sleeprt": _waves(6),
+    # The new outcomes (2026-12-01): dementia from wave 10, ADL sum from wave 2 [584, 1247].
+    "r{w}demene": _waves(10),
+    "r{w}adl5a": _waves(2),
 }
 STATIC = (
     "hhidpn", "hacohort", "rabyear", "rabmonth", "ragender", "radage_m", "radyear",
@@ -143,7 +146,7 @@ STORAGE: dict[str, type] = {
     "r{w}lbposaffect": np.float64, "r{w}lbneur": np.float64, "r{w}lbext": np.float64, "r{w}lbopen": np.float64,
     "r{w}lbagr": np.float64, "r{w}lbcon5": np.float64, "r{w}cesd": np.int8, "r{w}smokev": np.int8,
     "r{w}drinkn": np.int8, "r{w}mdactx": np.int8, "r{w}sleepfal": np.int8, "r{w}sleepwkn": np.int8,
-    "r{w}sleepwke": np.int8, "r{w}sleeprt": np.int8,
+    "r{w}sleepwke": np.int8, "r{w}sleeprt": np.int8, "r{w}demene": np.int8, "r{w}adl5a": np.int8,
 }
 
 _NO_YES = {0: "0.No", 1: "1.Yes"}
@@ -210,6 +213,7 @@ VARIABLE_LABELS: dict[str, str] = {
     "r{w}mdactx": "R Freq moderate phys activ {finer scale}",
     "r{w}sleepfal": "R reports trouble falling asleep", "r{w}sleepwkn": "R reports trouble waking up during night",
     "r{w}sleepwke": "R reports trouble waking up too early", "r{w}sleeprt": "R reports feeling rested in AM",
+    "r{w}demene": "R ever reported dementia", "r{w}adl5a": "Any Diff-sum of ADLs /0-5",
 }
 
 # The other "ever had" conditions: (log hazard per year from age 35, SES slope). Rough
@@ -311,6 +315,9 @@ def build_fixture(n_households: int = N_HOUSEHOLDS, seed: int = FIXTURE_SEED) ->
     occupation = np.where(z0 > 0, rng.integers(1, 5, n_people), rng.integers(5, 17, n_people))
     later_coding = people.hacohort.to_numpy() >= 6  # later cohorts' longest job is in another Census coding
 
+    # The new outcomes draw from their own stream, so every older column keeps its values.
+    rng_new = np.random.default_rng([seed, 20261201])
+    dementia_onset_m = np.floor((62 + rng_new.exponential(1.0 / np.exp(-3.6 - 0.3 * z0), n_people)) * 12)
     birth_ym =people.birth_year.to_numpy() * 12 + people.birth_month.to_numpy() - 1
     z = people.ses.to_numpy()
     half = people.lb_half.to_numpy()
@@ -412,6 +419,12 @@ def build_fixture(n_households: int = N_HOUSEHOLDS, seed: int = FIXTURE_SEED) ->
             sleep_rates = {".d": 0.01, ".r": 0.005} | ({".p": 0.5} if w in (9, 11) else {})  # w9/w11: answered before
             for item in ("fal", "wkn", "wke", "rt"):
                 put(f"r{w}sleep{item}", *coded(rng.integers(1, 4, n).astype(float), sleep_rates))
+        if w >= 10:
+            put(f"r{w}demene", np.where(responded, (dementia_onset_m <= age_m).astype(float), np.nan))
+        if w >= 2:
+            p_adl = _sigmoid(-4.0 + 0.09 * (np.nan_to_num(age) - 50) - 0.4 * z)
+            adl_codes = np.where(responded, np.where(rng_new.random(n) < 0.01, ".m", ""), ".").astype(object)
+            put(f"r{w}adl5a", rng_new.binomial(5, p_adl).astype(float), adl_codes)
         if w >= 7:
             put(f"r{w}mdactx", *coded(rng.integers(1, 6, n).astype(float), {".d": 0.01, ".r": 0.005}))
         if w >= 3:

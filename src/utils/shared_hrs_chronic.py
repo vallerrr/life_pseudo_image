@@ -71,8 +71,38 @@ DEATH = "death"
 # status interview, and CESD_CUT or more at the next wave's interview. RwCESD [335], 0-8, waves 2+.
 DEPRESSION = "depression"
 CESD_CUT = 4
-# Everything the builder can label: the conditions, death within a horizon, new depression.
-OUTCOMES = (*CONDITIONS, DEATH, DEPRESSION)
+
+@dataclass(frozen=True)
+class StatusLabel:
+    """A 0/1 label read at the status interview from a RAND column that is not one of the
+    eight "ever had" flags (2026-12-01): ``value >= threshold`` is a case, only in ``waves``. With
+    ``ever``, a case at a wave is anyone at or over the threshold at that wave or any earlier one."""
+
+    label: str
+    stem: str
+    waves: tuple[int, ...]
+    threshold: float = 1.0
+    ever: bool = False
+
+
+# Labelled at the status interview like the conditions, but asked in fewer waves (V2 codebook):
+# * dementia: RwDEMENE, "ever reported dementia", waves 10-16 [584, 601-602]. RAND sets it to 1
+#   when Alzheimer's is reported (the dementia question is then skipped), so it covers both. Before
+#   wave 10 HRS asked about "memory-related disease" (RwMEMRYE, 4-9), a different question; not used.
+# * adl: EVER any difficulty with at least one of five ADLs, RwADL5A >= 1 (bathing, dressing,
+#   eating, bed, walking across a room), at the status interview or any earlier one, at any age,
+#   waves 2-16 [1247, 1251]. RwADL5A itself is a current state that can go back to 0; the user
+#   chose "ever", like the conditions (2026-12-01). ADL6A adds toileting but is missing in wave
+#   2H, so ADL5A is used. The status interview must still have answered it.
+STATUS_LABELS = {
+    "dementia": StatusLabel("dementia or Alzheimer's (ever reported)", "r{w}demene", tuple(range(10, 17))),
+    "adl": StatusLabel("ever any ADL difficulty (ADL5A 1+)", "r{w}adl5a", tuple(range(2, 17)), ever=True),
+}
+# Everything the builder can label: the conditions, death within a horizon, new depression,
+# and the status labels.
+OUTCOMES = (*CONDITIONS, DEATH, DEPRESSION, *STATUS_LABELS)
+# The outcomes read at the status interview from one RAND column: label text by code.
+STATUS_OUTCOMES = {**CONDITIONS, **{k: v.label for k, v in STATUS_LABELS.items()}}
 ALIVE_NOT_INTERVIEWED = 4  # RwIWSTAT [75]
 DIED = (5, 6)  # RwIWSTAT [75]: died this wave / died in an earlier wave
 CESD_WAVES = tuple(w for w in ALL_WAVES if w >= 2)
@@ -88,10 +118,37 @@ def chronic_columns(conditions: tuple[str, ...] | list[str] = OUTCOMES, channel_
     columns = list(required_columns(CHANNEL_SETS[channel_set]))
     columns += [c for c in static_columns() if c not in columns]
     for condition in [c for c in conditions if c not in (DEATH, DEPRESSION)]:
-        columns += [c for c in (condition_stem(condition).format(w=w) for w in ALL_WAVES) if c not in columns]
+        stem, waves = _status_source(condition)
+        columns += [c for c in (stem.format(w=w) for w in waves) if c not in columns]
     if DEPRESSION in conditions:
         columns += [c for c in (f"r{w}cesd" for w in CESD_WAVES) if c not in columns]
     return columns
+
+
+def _status_source(condition: str) -> tuple[str, tuple[int, ...]]:
+    """The column stem and waves of a status-interview outcome."""
+    if condition in STATUS_LABELS:
+        return STATUS_LABELS[condition].stem, STATUS_LABELS[condition].waves
+    return condition_stem(condition), ALL_WAVES
+
+
+def status_matrix(frame: RandFrame, condition: str) -> np.ndarray:
+    """(n, waves) 0/1 label of a status-interview outcome, NaN where not asked or missing."""
+    stem, waves = _status_source(condition)
+    spec = STATUS_LABELS.get(condition)
+    threshold = spec.threshold if spec else 1.0
+    columns = []
+    for w in ALL_WAVES:
+        if w in waves:
+            values = frame.values[stem.format(w=w)].to_numpy().astype(float)
+            columns.append(np.where(np.isnan(values), np.nan, (values >= threshold).astype(float)))
+        else:
+            columns.append(np.full(frame.n, np.nan))
+    matrix = np.column_stack(columns)
+    if spec and spec.ever:  # a "yes" carries forward to every later answered wave
+        so_far = np.maximum.accumulate(np.nan_to_num(matrix, nan=0.0), axis=1)
+        matrix = np.where(np.isnan(matrix), np.nan, so_far)
+    return matrix
 
 
 def _cesd_matrix(frame: RandFrame) -> np.ndarray:
@@ -211,10 +268,13 @@ def build_chronic_dataset(
         second = _pick(cesd, wave2)
         details["_two_wave"] = (np.fmax(next_cesd, second) >= CESD_CUT, ~np.isnan(next_cesd) & ~np.isnan(second))
     else:
-        status = _wave_matrix(frame, condition_stem(condition))
+        status = status_matrix(frame, condition)
         status_wave = _last_true(usable & (bins == status_bin) & ~np.isnan(status))
         label, unknown = _pick(status, status_wave), np.zeros(n_file, dtype=bool)
-        title = f"{CONDITIONS[condition]} by"
+        title = f"{STATUS_OUTCOMES[condition]} by"
+        # Interviewed at the status age, but the question was not asked (or was missing) there:
+        # for dementia, a status interview before 2010 (wave 10).
+        not_asked = (status_wave < 0) & (usable & (bins == status_bin)).any(axis=1)
         # A control's flag is 0 at the status interview; "ever had" should then be 0 at every
         # earlier wave too. Count where it is not, by the age of the earlier "yes" (2026-11-09).
         earlier_yes = (status == 1) & (np.arange(status.shape[1])[None, :] < status_wave[:, None])
@@ -254,6 +314,7 @@ def build_chronic_dataset(
         }
 
     reasons = {
+        **({"status_interview_without_the_question": not_asked} if condition in STATUS_LABELS else {}),
         "no_interview_in_status_bin": status_wave < 0,
         "birth_year_or_sex_missing": np.isnan(birth_year) | np.isnan(sex),
         "no_interview_before_status_bin": ~before.any(axis=1),
@@ -291,7 +352,7 @@ def build_chronic_dataset(
     report = {
         "condition": condition,
         "label": {DEATH: f"death within {death_horizon_years} years", DEPRESSION: f"CES-D {CESD_CUT}+ at the next wave"}
-        .get(condition, CONDITIONS.get(condition)),
+        .get(condition, STATUS_OUTCOMES.get(condition)),
         "title": title,
         "death_horizon_years": death_horizon_years if condition == DEATH else None,
         "status_bin": status_bin,
@@ -311,7 +372,7 @@ def build_chronic_dataset(
         "missing_codes": {name: code_counts[c] for c, name in enumerate(channel_names)},
         "static_missing_fraction": {},  # filled below, once the static matrix exists
     }
-    if condition in CONDITIONS:
+    if condition in STATUS_OUTCOMES:
         control = keep & (label == 0)
         report["controls_with_earlier_yes"] = {k: int((hit & control).sum()) for k, hit in earlier_yes_where.items()}
         case = keep & (label == 1)

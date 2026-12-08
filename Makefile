@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82
 
 PYTHON ?= python
 
@@ -205,6 +205,18 @@ hrs-prediction-counts:
 hrs-prediction-test:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile prediction_test --rand-file $(RAND_V1)
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py comparisons --profile prediction_test --rand-file $(RAND_V1)
+
+## New outcomes (2026-12-01): cancer, stroke, dementia, any ADL difficulty at ages 74-76; CNN, RNN,
+## logistic_static/summary, lightgbm_snapshot/cells. Counts first (minutes), then the run.
+hrs-new-outcomes-counts:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py counts --profile new_outcomes
+
+hrs-new-outcomes:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile new_outcomes
+
+## Dementia at ages 82-84 (bin 17), the CNN with one more dilation to see all 16 bins (D13).
+hrs-new-outcomes-dementia-82:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile new_outcomes_dementia_82
 
 clean:
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +

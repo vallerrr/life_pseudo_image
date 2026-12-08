@@ -1716,3 +1716,40 @@ Delta. Both profiles run end to end on the fixtures. 156/156 tests.
 **Caveat.** The raw survey variables before the grid (the third format) are not in this test; in
 BCS70 that step is mostly missing-code cleaning and joining measures across sweeps, so `flat`
 stands close to it.
+
+## D54 — New HRS outcomes: stroke, dementia and any ADL difficulty, with cancer
+
+**Date:** 2026-12-01. **Status:** active. **Builds on:** D23, D29, D48. **Scope:** `04`.
+
+**Why.** Every HRS outcome so far ties the networks with the best benchmark (question 12). Before
+deciding what the paper claims, the user asked for outcomes the earlier set lacks: a vascular event
+(stroke), a cognitive one (dementia) and a functional one (ADL), with cancer as the link to the
+D48 run.
+
+**Decision.** Profile `new_outcomes` (`make hrs-new-outcomes-counts`, `make hrs-new-outcomes`):
+cancer, stroke, dementia and ADL, each labelled at the status interview (ages 74–76, bin 13) like
+the conditions (D23), image ages 50–74. Models: CNN, RNN, logistic static and summary, LightGBM
+snapshot and cells (logistic windows, elastic net, boosting cells and LightGBM summary skipped to
+save time).
+* `dementia`: `RwDEMENE`, "ever reported dementia" (1 if Alzheimer's is reported), asked only from
+  wave 10 (2010). A status interview before wave 10 is excluded under its own reason,
+  `status_interview_without_the_question`. The earlier "memory-related disease" item (`RwMEMRYE`,
+  waves 4–9) is a different question and is not used.
+* `adl`: ever any difficulty with one of five ADLs (`RwADL5A` ≥ 1) at the status interview or any
+  earlier one, at any age (the user's choice; `RwADL5A` itself can return to 0). The status
+  interview must have answered it. `RwADL6A` is missing in wave 2H, so it is not used.
+* Both are `StatusLabel`s in `shared_hrs_chronic.STATUS_LABELS`. Details in
+  [`data/hrs.md`](data/hrs.md).
+* Profile `new_outcomes_dementia_82` (`make hrs-new-outcomes-dementia-82`): dementia at 82–84 (bin
+  17; 408 cases against 222 at 74–76), image ages 50–82. The CNN gets a fourth dilation (reach 31,
+  D13), as in `canvas_test`.
+
+**Check.** `test_dementia_is_read_only_where_it_was_asked`: a wave-9 status interview is excluded
+under its own reason. `test_adl_is_ever_any_difficulty_up_to_the_status_interview`: a difficulty
+before 50 counts, one after the status interview does not, and an unanswered status interview is
+excluded. The fixture draws the two new columns from their own random stream, so every older
+column keeps its values. 159/159 tests. The real-file run's result is in the STATE ledger.
+
+**Caveat.** Dementia keeps 5,629 people at 74–76 and 4,028 at 82–84, with 222 and 408 cases.
+Fold-to-fold AUC SDs are 0.02–0.05, so its gaps cannot be resolved. The dropped benchmarks make
+"best benchmark" a choice among three, which favours the networks slightly.

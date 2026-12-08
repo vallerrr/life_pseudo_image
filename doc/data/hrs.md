@@ -169,6 +169,25 @@ code-side copy is `CONDITIONS` in
 | `psyche` | `RwPSYCHE` | psychiatric problems | [434] |
 | `arthre` | `RwARTHRE` | arthritis | [436] |
 
+Two more outcomes are read at the status interview the same way (`STATUS_LABELS`,
+2026-12-01, the `new_outcomes` profile). Page numbers are the **V2** codebook's.
+
+| code | RAND name | label | waves | codebook page |
+|---|---|---|---|---|
+| `dementia` | `RwDEMENE` | ever reported dementia; RAND sets it to 1 when Alzheimer's is reported | 10–16 | V2 [584, 601–602] |
+| `adl` | `RwADL5A` ≥ 1, ever | any difficulty with bathing, dressing, eating, bed or walking across a room, at the status interview or any earlier one | 2–16 | V2 [1247, 1251, 1093] |
+
+- **Dementia** is asked only from wave 10 (2010), when the "memory-related disease" question
+  (`RwMEMRYE`, waves 4–9) was replaced and asked again of everyone; that earlier item is not
+  used. A status interview before wave 10 is excluded as `status_interview_without_the_question`.
+- **ADL** is made an "ever" label (the user's choice, 2026-12-01): `RwADL5A` itself is a current
+  state that can return to 0, so a case is anyone with a difficulty at any answered interview up
+  to the status one, at any age; the status interview must have answered it. "Any difficulty" is
+  "yes" or "can't do" (wave 2: "yes") for difficulties expected to last 3+ months; "don't do" is
+  missing; skipped items after no difficulty with earlier tasks are coded 0 [1093]. Not built for
+  wave 1; RAND warns waves 2–3 are not fully comparable with later ones. `RwADL6A` adds toileting
+  but is missing in wave 2H, so `RwADL5A` is used.
+
 **Death** is the ninth outcome (D25): death within `death_horizon_years` (default 10)
 of the status interview, from `RADAGE_M`. A control must be known alive at the horizon
 (a later death date, interview, or `RwIWSTAT = 4` wave). Anyone else is excluded and

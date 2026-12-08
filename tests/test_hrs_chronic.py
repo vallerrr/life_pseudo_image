@@ -123,6 +123,32 @@ def test_controls_with_an_earlier_yes_are_counted_by_age() -> None:
         "before_50": 1, "in_image_ages": 1, "earlier_in_status_bin": 1, "age_unknown": 0, "any": 2}
 
 
+def test_dementia_is_read_only_where_it_was_asked() -> None:
+    # RwDEMENE exists from wave 10: a status interview in wave 9 is left out under its own reason.
+    case = person({8: {"age": 70}, 11: {"age": 75, "r{w}demene": 1}}, hhidpn=1010)
+    control = person({8: {"age": 70}, 11: {"age": 75, "r{w}demene": 0}}, hhidpn=2010)
+    too_early = person({6: {"age": 64}, 9: {"age": 75}}, hhidpn=3010)
+    data = chronic(case, control, too_early, condition="dementia", status_bin=13)
+    assert data.y.tolist() == [1, 0]
+    assert data.report["excluded"]["status_interview_without_the_question"] == 1
+    assert data.report["excluded"]["no_interview_in_status_bin"] == 0
+
+
+def test_adl_is_ever_any_difficulty_up_to_the_status_interview() -> None:
+    now = person({8: {"age": 70, "r{w}adl5a": 0}, 11: {"age": 75, "r{w}adl5a": 2}}, hhidpn=1010)
+    recovered = person({4: {"age": 48, "r{w}adl5a": 1}, 8: {"age": 70, "r{w}adl5a": 0}, 11: {"age": 75, "r{w}adl5a": 0}},
+                       hhidpn=2010)  # a difficulty before 50 counts
+    never = person({8: {"age": 70, "r{w}adl5a": 0}, 11: {"age": 75, "r{w}adl5a": 0}}, hhidpn=3010)
+    later = person({8: {"age": 70, "r{w}adl5a": 0}, 11: {"age": 75, "r{w}adl5a": 0}, 13: {"age": 79, "r{w}adl5a": 3}},
+                   hhidpn=4010)  # a difficulty after the status interview does not
+    unanswered = person({8: {"age": 70, "r{w}adl5a": 1}, 11: {"age": 75}}, hhidpn=5010)
+    data = chronic(now, recovered, never, later, unanswered, condition="adl", status_bin=13)
+    assert data.y.tolist() == [1, 1, 0, 0]
+    assert data.report["excluded"]["status_interview_without_the_question"] == 1
+    assert data.report["controls_with_earlier_yes"]["any"] == 0
+    assert data.X.shape[2] == 12  # labelled at the status interview, so it stays out of the image
+
+
 def test_cases_are_counted_by_the_age_of_their_first_yes() -> None:
     at_entry = person({6: {"age": 64, "diabe": 1}, 11: {"age": 75, "diabe": 1}}, hhidpn=1010)
     in_panel = person({5: {"age": 62}, 7: {"age": 66.5, "diabe": 1}, 11: {"age": 75, "diabe": 1}}, hhidpn=2010)

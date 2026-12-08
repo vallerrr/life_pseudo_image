@@ -7,7 +7,8 @@
 # Outcomes, from shared_hrs_chronic.OUTCOMES: the conditions hibpe diabe cancre lunge
 # hearte stroke psyche arthre ("ever had" at the status interview, D23), death (within
 # death_horizon_years of it, D25/D48) and depression (CES-D 4+ at the next wave among
-# people under 4 at it, D48). One set of models per outcome. Hypertension dropped and
+# people under 4 at it, D48), and dementia and adl (at the status interview, like the
+# conditions; the `new_outcomes` profile, 2026-12-01). One set of models per outcome. Hypertension dropped and
 # cancer added 2026-11-09 (D45); depression added and death moved to 6 years with full
 # follow-up 2026-11-13 (D48), the design of the v2 analysis.
 conditions: [diabe, hearte, cancre, death, depression]
@@ -479,3 +480,25 @@ profiles:
         arms: [person, history]
         benchmarks: [lightgbm_summary, lightgbm_cells]
         benchmark_arms: [person, history]
+  # New outcomes (2026-12-01, the user's request): cancer, stroke, dementia (RwDEMENE, waves
+  # 10-16, so status interviews from 2010) and ever any ADL difficulty (RwADL5A 1+ at the status
+  # interview or any earlier one),
+  # each read at the status interview (ages 74-76) like the conditions, image ages 50-74. The CNN
+  # and RNN against two codings each of logistic regression (statics only; row summaries) and
+  # LightGBM (latest value per row; every cell). `counts` (with `prediction_counts`) for the
+  # sizes, then `run`.
+  new_outcomes: &new_outcomes
+    conditions: [cancre, stroke, dementia, adl]
+    status_bin: 13
+    prediction_counts: true
+    skip_benchmarks: [logistic_windows, elastic_net_cells, boosting_cells, lightgbm_summary]
+  # Dementia at ages 82-84 (bin 17; 408 cases against 222 at 74-76), image ages 50-82 (16 bins).
+  # The default CNN reaches 15 bins either side, so it gets one more dilation (reach 31, D13),
+  # as canvas_test did; otherwise new_outcomes.
+  new_outcomes_dementia_82:
+    <<: *new_outcomes
+    conditions: [dementia]
+    status_bin: 17
+    networks:
+      cnn: {<<: *cnn_default, architecture: {<<: *cnn_arch, dilations: [1, 2, 4, 8]}}
+      rnn: *rnn_default
