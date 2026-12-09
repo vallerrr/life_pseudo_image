@@ -1,5 +1,7 @@
 """D55: life patterns (accumulation of risk factors, events by age window) and their summary, on hand-built images."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -158,3 +160,33 @@ def test_small_groups_report_only_suppressed_counts(tmp_path) -> None:
     s = summarise(data, folds, found, config, SecureReport("t", source="simulation", out_dir=tmp_path))
     assert s["groups"]["events/left/in_all"] == {"n": "<11", "cases": "<11"}
     assert s["contrasts"]["events/left/in_all vs events/left/none"]["folds"] == 0
+
+
+def test_fold_paired_statistics_need_every_fold() -> None:
+    """D59: a group short of min_cell cases in one fold gets no fold-paired O - E or gaps, only the pooled O - E."""
+    from utils.data_analysis_04_hrs_chronic_cnn_patterns import _per_fold, concordance, contrast, describe
+    from utils.shared_secure_report import SecureReport
+
+    rng = np.random.default_rng(0)
+    n, folds = 1000, 5
+    fold = np.arange(n) % folds
+    y = (rng.random(n) < 0.3).astype(int)
+    p = {"a": np.clip(0.3 + 0.2 * (y - 0.3) + rng.normal(0, 0.1, n), 0.01, 0.99), "b": np.full(n, 0.3)}
+    conc = {m: concordance(y, v) for m, v in p.items()}
+    report = SecureReport("t", "test", out_dir=Path("/nonexistent"))
+    small = np.zeros(n, bool)
+    for f in range(folds):  # 12 cases and 30 controls a fold, but only 5 cases in fold 0
+        in_f = np.flatnonzero(fold == f)
+        small[in_f[y[in_f] == 1][: 5 if f == 0 else 12]] = True
+        small[in_f[y[in_f] == 0][:30]] = True
+    everyone = np.ones(n, bool)
+    per_small = _per_fold(small, y, p, conc, fold, ["a", "b"], 11)
+    per_all = _per_fold(everyone, y, p, conc, fold, ["a", "b"], 11)
+    assert sorted(per_small) == [1, 2, 3, 4]
+    found = describe(small, per_small, y, p, conc, ["a", "b"], ["a"], ["b"], report, folds)
+    assert found["folds"] == 4 and found["complete_folds"] is False
+    assert "gaps" not in found and "oe" not in found["models"]["a"] and "fold" not in found["models"]["a"]
+    assert np.isclose(found["models"]["a"]["oe_pooled"], y[small].mean() - p["a"][small].mean())
+    full = describe(everyone, per_all, y, p, conc, ["a", "b"], ["a"], ["b"], report, folds)
+    assert full["complete_folds"] and "gaps" in full and "oe" in full["models"]["a"]
+    assert contrast(per_small, per_all, ["a", "b"], ["a"], ["b"], folds) == {"folds": 4, "complete_folds": False}

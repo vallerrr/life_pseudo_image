@@ -34,6 +34,7 @@ through: metrics and per-cell means over at least ``min_cell`` people (D22).
 from __future__ import annotations
 
 import copy
+import hashlib
 import itertools
 import time
 import warnings
@@ -66,6 +67,16 @@ from utils.shared_reproducibility import stable_seed
 def seed_for(condition: str, status_bin: int, tag: str) -> int:
     """Seeds depend on the dataset and a tag, never on the model, so folds are shared."""
     return stable_seed(MASTER_SEED, f"hrs_chronic|{condition}|{tag}", status_bin, 0)
+
+
+def network_seed(seed: int, network: str, tag: str = "run") -> int:
+    """A network's seed in a fold, from its name and not its place in ``networks`` (D59), so adding,
+    dropping or reordering an arm leaves every other arm's fits unchanged. Every command that refits
+    the run's networks (comparisons, subgroups, pathways, learning curve) uses the default tag and so
+    repeats the run's fits; stability's own refits use their own tag. Below 2**31, so the strides
+    added to it (members, replicates) stay inside uint32."""
+    h = int.from_bytes(hashlib.sha256(f"{tag}|{network}".encode()).digest()[:4], "little") % 1_000_000
+    return (seed + 1000 * (1 + h)) % 2**31
 
 
 # --- folds ----------------------------------------------------------------------
@@ -832,9 +843,9 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
     observed = data.M[test][explain]
     cases = y_test[explain] == 1
 
-    for n, network in enumerate(config["networks"]):
+    for network in config["networks"]:
         start = time.perf_counter()
-        net_seed = seed + 1000 * n
+        net_seed = network_seed(seed, network)
         hyper, inner_scores = tune(data, train, network, config, net_seed)
         model = fit_ensemble(data, train, network, hyper, config, net_seed + 1)
         scaler = model.scaler

@@ -38,7 +38,7 @@ from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score, silhouette_score
 
-from utils.data_analysis_04_hrs_chronic_cnn import eg_observed_reference, fit_ensemble, tensors
+from utils.data_analysis_04_hrs_chronic_cnn import eg_observed_reference, fit_ensemble, network_seed, tensors
 from utils.data_analysis_04_hrs_chronic_cnn_subgroups import (
     _feature_matrix,
     _label,
@@ -63,8 +63,8 @@ def fold_maps(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config:
     att = config["attribution"]
     cases = test[data.y[test] == 1]
     found["eg_seeds"] = {}
-    for n, network in enumerate(config["networks"]):
-        net_seed = seed + 1000 * n
+    for network in config["networks"]:
+        net_seed = network_seed(seed, network)
         found["eg_seeds"][network] = []
         for s in range(1, spec["seeds"] + 1):
             model = fit_ensemble(data, train, network, found["hyperparameters"][network], config,

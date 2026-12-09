@@ -29,6 +29,7 @@ from utils.data_analysis_04_hrs_chronic_cnn import (
     fit_ensemble,
     household_folds,
     member_metrics,
+    network_seed,
     tensors,
     tune,
 )
@@ -73,8 +74,8 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
                 predictions, _, _ = fit_benchmarks(data, rows, test, config, seed, inner, only=tuple(spec["benchmarks"]))
                 for name, p in predictions.items():
                     record["metrics"][name] = classification_metrics(y_test, p)
-            for n, network in enumerate(config["networks"]):
-                net_seed = seed + 1000 * n  # as run_fold, so the 100% point repeats the run's seeds
+            for network in config["networks"]:
+                net_seed = network_seed(seed, network)  # as run_fold, so the 100% point repeats the run's seeds
                 hyper, _ = tune(data, rows, network, config, net_seed)
                 model = fit_ensemble(data, rows, network, hyper, config, net_seed + 1)  # all of the share (D56)
                 member_p = model.member_predictions(*tensors(data, test, model.scaler)[:2])

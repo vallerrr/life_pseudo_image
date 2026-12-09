@@ -397,7 +397,7 @@ profiles:
     networks:
       cnn: *cnn_default
       rnn: *rnn_default
-    attribution: {n_explain: 100000, n_baselines: 50, n_samples: 32}
+    attribution: {n_explain: 100000}   # every test person; baselines and samples as the run (D58: 200 for observed references)
   # D55: life patterns and predictability, 6-year death at 74-76 (D48); the run's folds and seeds, the CNN and RNN
   # plus the records GRU. `patterns` command; `make hrs-patterns`.
   patterns:
@@ -413,7 +413,7 @@ profiles:
     networks:
       cnn: *cnn_default
       rnn: *rnn_default
-    attribution: {n_explain: 100000, n_baselines: 50, n_samples: 32}
+    attribution: {n_explain: 100000}   # every test person; baselines and samples as the run (D58: 200 for observed references)
   # D36: D35 with the BMI row left out of the pathway vectors; same fits, folds and seeds.
   pathways_no_bmi:
     conditions: [diabe]
@@ -421,7 +421,7 @@ profiles:
     networks:
       cnn: *cnn_default
       rnn: *rnn_default
-    attribution: {n_explain: 100000, n_baselines: 50, n_samples: 32}
+    attribution: {n_explain: 100000}   # every test person; baselines and samples as the run (D58: 200 for observed references)
     pathways: {drop_rows: [bmi]}
   # D41: is it BMI's trajectory or its level? The BMI row rewritten four ways, networks and
   # LightGBM refitted against the original fits on the run's folds. Diabetes (hypertension dropped 2026-11-09),

@@ -71,6 +71,7 @@ from utils.data_analysis_04_hrs_chronic_cnn import (
     fit_ensemble,
     household_folds,
     member_metrics,
+    network_seed,
     seed_for,
     tensors,
     tune,
@@ -237,8 +238,8 @@ def _networks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config:
     """Each network tuned and fitted (an ensemble, D56) on ``train`` with ``run_fold``'s seeds; test-fold P(case)
     and hyperparameters. ``members``, if given, receives each network's ``(members, n_test)`` P(case)."""
     p, hyper = {}, {}
-    for n, network in enumerate(config["networks"]):
-        net_seed = seed + 1000 * n
+    for network in config["networks"]:
+        net_seed = network_seed(seed, network)
         hyper[network], _ = tune(data, train, network, config, net_seed)
         model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
         member_p = model.member_predictions(*tensors(data, test, model.scaler)[:2])
@@ -270,9 +271,9 @@ def inner_predictions(data: ChronicDataset, train: np.ndarray, inner: list, mode
     p = {m: np.full(len(train), np.nan) for m in models}
     for k, (fit_idx, val_idx) in enumerate(inner):
         fit, val = train[fit_idx], train[val_idx]
-        for n, network in enumerate(config["networks"]):
+        for network in config["networks"]:
             if network in models:
-                model = fit_ensemble(data, fit, network, hyper[network], config, seed + 1000 * n + 17 + k)
+                model = fit_ensemble(data, fit, network, hyper[network], config, network_seed(seed, network) + 17 + k)
                 p[network][val_idx] = model.predict(*tensors(data, val, model.scaler)[:2])
         for name, features in (("lightgbm_summary", summary_features), ("lightgbm_cells", cell_features)):
             if name in models:

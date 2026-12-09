@@ -2008,3 +2008,51 @@ outside their inner CV (it never reaches the outer test fold).
 **Check.** `tests/test_ensemble.py` (the bias kept, shuffled-label splits — 0 of 20 seeds without a shuffled case in a
 stop part, against 11+ before; references from observed cells only), `tests/test_design_checks.py` (the merge, the bmi
 profile's events, the name check, the extra-network guard, an EG-only figure), the `eg_check` fixture run.
+
+## D59 — Before the rerun: seeds by arm name, fold-paired pattern statistics only on complete folds, a saturated life-course model
+
+**Date:** 2026-12-09. **Status:** active (built, tested on the fixtures; not run). **Builds on:** D30, D31, D33, D55,
+D56, D58. **Scope:** `04`, `05`.
+
+**Why.**
+* **Seeds followed each arm's place in the list.** `net_seed = seed + 1000 * n` (`run_fold`, `_networks`,
+  `inner_predictions`, the learning curve, subgroups, pathways) and `1000 * (n + 1)` (stability) tied a network's
+  splits and initialisation to its index in `networks`. The same `rnn` got other fits in `run` than in `eg_check`,
+  `scaling` (D33) or `kernels` (D30), and adding an arm before it changed its results.
+* **Pattern O − E was biased when folds dropped out (D55).** `_per_fold` skips a fold with fewer than `min_cell`
+  cases or controls in the group, so for a borderline group the folds that stay are the ones with more cases, and the
+  fold-paired O − E and gaps lean upward.
+* **The BCS70 "saturated" life-course model was the 4 additive indicators**, so `mobility` was not nested in it, and
+  the likelihood-ratio p-value was the mean of `chi2.sf` over the 5 overlapping training folds (`p_mean_fold`).
+* **Subgroups and pathways kept `n_baselines: 50`** in their profiles, below D58's 200 for observed references.
+
+**Decision.**
+* **`network_seed(seed, network, tag="run")`**: `seed + 1000 · (1 + SHA-256(tag|network) mod 10⁶)`, mod 2³¹. Every
+  command that refits the run's networks uses the default tag and so repeats the run's fits (`inner_predictions`
+  adds `17 + k` to it, as before); stability's refits use `"stability"`. Grid points within a network's `tune` still
+  take their grid index (their own grid, not the arm list). Runs before D59 are not reproduced by D59 code: every
+  network's seeds change once.
+* **Fold-paired pattern statistics need every fold.** `describe` and `contrast` report the fold-paired O − E, the
+  model gaps only when the group meets `min_cell` in every outer fold (`complete_folds: true`); otherwise only the
+  count of folds kept. Every group gets **`oe_pooled`** per model (observed − mean predicted over all its test
+  people, pooled across folds), which no fold rule selects. Anything else read fold by fold from a group (per-fold
+  lists, gap figures) follows the same rule.
+* **Life course.** `additive` is the 4 indicators (what `saturated` was); **`saturated`** gives every path through
+  ages 0/5/10/16 its own term (2⁴ − 1, never-manual the base), so every hypothesis, `mobility` included, is nested.
+  **`lifecourse_lrt`** fits each hypothesis once on every complete case of the task and reports deviance above
+  `saturated`, df, χ² p and AIC difference (`summary.lifecourse.lrt`); paths nobody took are left out of the df. The
+  fold loop keeps test-fold metrics only (descriptive); `p_mean_fold` and `nested` are gone.
+* **Subgroups, pathways, pathways_no_bmi** override only `attribution.n_explain` and inherit 200 baselines.
+* **Map pass rule (D58's proposal, adopted 2026-12-09, written before the `eg_check` report was read).** A
+  randomisation control (parameter or label) passes when its EG **mass ratio** (control / trained attribution mass)
+  is below 0.2 in every outer fold; similarity is reported, never used to pass or fail (D14). A network whose maps
+  fail either control has its maps left unread. `eg_check` (6-year death, 2026-12-09): records, RNN and attention
+  CNN pass both controls in all 5 folds (largest ratio 0.160, attention CNN label control, fold 1; ledger).
+
+**Caveats.** The LRT is in-sample on the task's complete cases; if a lockbox is held out (A0), it must be removed
+first. A path with no cases or no controls gives quasi-separation under the unpenalised fit; its term then adds a df
+but almost no deviance.
+
+**Check.** `tests/test_design_checks.py` (a network's seeds unchanged when arms are reordered or dropped; tags
+differ; seeds < 2³¹), `tests/test_patterns.py` (a group short in one fold gets `oe_pooled` only),
+`tests/test_bcs70_comparisons.py` (saturated has 15 terms and nests every hypothesis; one LRT on every complete case).

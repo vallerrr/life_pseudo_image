@@ -209,7 +209,7 @@ def run(args, config: dict[str, Any]) -> None:
 def comparisons(args, config: dict[str, Any]) -> None:
     """Time order, inputs, stacking and the childhood-timing tests against the original fits, on the run's folds (D51)."""
     check_model_names(config, "comparisons")
-    from utils.data_analysis_05_bcs70_cnn_comparisons import bcs70_comparisons_fold, bcs70_summarise
+    from utils.data_analysis_05_bcs70_cnn_comparisons import bcs70_comparisons_fold, bcs70_summarise, lifecourse_lrt
 
     tasks = args.tasks or config["comparisons"]["tasks"]
     report = SecureReport(f"{NOTEBOOK}_comparisons", source="bcs70", out_dir=args.report_dir, data_file=_data_stamp(args.data_root))
@@ -235,6 +235,8 @@ def comparisons(args, config: dict[str, Any]) -> None:
             if "lifecourse" in summary:
                 for k in ("n_train", "n_test", "cases_test"):
                     summary["lifecourse"][k] = [report.count(v) for v in summary["lifecourse"][k]]
+                lrt = lifecourse_lrt(data, config["comparisons"]["lifecourse"])  # D59: once, every complete case
+                summary["lifecourse"]["lrt"] = {**lrt, "n": report.count(lrt["n"]), "cases": report.count(lrt["cases"])}
             report.add(f"{section}/summary", summary)
             report.add(f"{section}/folds", [{k: f[k] for k in ("metrics", "hyperparameters", "seconds", "stack_weights")
                                              if k in f} for f in per_fold])

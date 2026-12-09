@@ -25,9 +25,9 @@ Benchmarks stay as they are (decided 2026-12-01).
       section A recipe under fresh outer seeds or held-out tasks. Or (b) no read-fold run at
       all; D56 goes straight into the frozen recipe. Decide before any D56 report is read.
 
-- [ ] **[run] `make hrs-eg-check` (D58, built 2026-12-09).** 6-year death: records GRU, attention CNN,
+- [x] **[run] `make hrs-eg-check` (D58, built 2026-12-09).** *Run 2026-12-09 (ledger): all pass under the adopted mass-ratio rule.* 6-year death: records GRU, attention CNN,
       RNN; both randomisation controls in every fold. Read against the pass rule below, fixed first.
-- [ ] **[owner] Map pass rule (D58).** Proposed: a control passes when its EG mass ratio is below 0.2 in
+- [x] **[owner] Map pass rule (D58).** *Adopted 2026-12-09 (D59): mass ratio < 0.2 in every fold; similarity reported only. `eg_check` passes.* Proposed: a control passes when its EG mass ratio is below 0.2 in
       every fold; similarity reported only (D14: a correct model keeps similarity 0.96–1.00). Decide
       before the `eg_check` report is read. If the maps fail, the rerun skips EG (5× the compute).
 - [ ] **[owner] Shared-layer audit findings (2026-12-09).** Decide which to fix before the lockbox: complementary

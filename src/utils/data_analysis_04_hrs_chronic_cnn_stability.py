@@ -45,6 +45,7 @@ from utils.data_analysis_04_hrs_chronic_cnn import (
     _fit_network,
     eg_observed_reference,
     household_folds,
+    network_seed,
     predict,
     seed_for,
     tensors,
@@ -172,9 +173,9 @@ def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.
               for p in range(spec["permutations"])]
 
     out: dict[str, Any] = {"maps": {}, "faithfulness": {}, "hyperparameters": {}, "seconds": {}}
-    for n, network in enumerate(spec["networks"]):
+    for network in spec["networks"]:
         start = time.perf_counter()
-        net_seed = seed + 1000 * (n + 1)
+        net_seed = network_seed(seed, network, "stability")
         hyper, _ = tune(data, train, network, config, net_seed)
         out["hyperparameters"][network] = hyper
 

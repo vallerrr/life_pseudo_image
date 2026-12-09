@@ -83,3 +83,39 @@ def test_the_map_figure_draws_any_networks_and_never_grad_cam() -> None:
     titles = [ax.get_title(loc="left") for ax in fig.axes if ax.get_title(loc="left")]
     assert len(titles) == 4 and all("Grad-CAM" not in t for t in titles)
     assert {t.split(":")[0] for t in titles} == {"records", "cnn_attention_age"}
+
+
+# --- seeds by arm name (D59) --------------------------------------------------------------------
+def test_a_network_seed_follows_its_name_not_its_place() -> None:
+    from utils.data_analysis_04_hrs_chronic_cnn import network_seed
+
+    seeds = {name: network_seed(123, name) for name in ("cnn", "rnn", "cnn_attention_age", "records")}
+    assert len(set(seeds.values())) == len(seeds)
+    assert network_seed(123, "rnn") == seeds["rnn"]  # stable across calls and processes (SHA-256, not hash())
+    assert network_seed(123, "rnn", "stability") != seeds["rnn"]
+    assert all(0 <= s < 2**31 for s in seeds.values())
+    assert network_seed(2**32 - 1, "rnn") < 2**31
+
+
+def test_reordering_or_dropping_arms_keeps_each_arms_seeds(monkeypatch) -> None:
+    from utils import data_analysis_04_hrs_chronic_cnn_comparisons as C
+
+    seen: dict[tuple, dict[str, tuple]] = {}
+
+    class Fake:
+        scaler = None
+
+        def member_predictions(self, *_):
+            return np.zeros((1, 3))
+
+    def run(order):
+        calls = seen.setdefault(tuple(order), {})
+        monkeypatch.setattr(C, "tune", lambda d, r, net, c, s: (calls.setdefault(net, [s]) and {}, []))
+        monkeypatch.setattr(C, "fit_ensemble", lambda d, r, net, h, c, s: calls[net].append(s) or Fake())
+        monkeypatch.setattr(C, "tensors", lambda *a: (None, None, None))
+        C._networks(None, np.arange(3), np.arange(3), {"networks": {n: {} for n in order}}, 99)
+        return {n: tuple(v) for n, v in calls.items()}
+
+    full = run(["cnn", "rnn", "records"])
+    assert run(["records", "rnn", "cnn"]) == full
+    assert run(["rnn"]) == {"rnn": full["rnn"]}

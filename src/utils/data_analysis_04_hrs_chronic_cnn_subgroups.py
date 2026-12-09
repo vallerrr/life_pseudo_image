@@ -33,7 +33,14 @@ import numpy as np
 from scipy import stats
 from sklearn.metrics import roc_auc_score
 
-from utils.data_analysis_04_hrs_chronic_cnn import eg_observed_reference, fit_ensemble, household_folds, tensors, tune
+from utils.data_analysis_04_hrs_chronic_cnn import (
+    eg_observed_reference,
+    fit_ensemble,
+    household_folds,
+    network_seed,
+    tensors,
+    tune,
+)
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import _last_values, fit_benchmarks
 from utils.shared_hrs_chronic import ChronicDataset
 
@@ -51,8 +58,8 @@ def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, 
     rng.choice(len(test), size=min(att["n_explain"], len(test)), replace=False)  # as run_fold, so the baselines match
     baseline_rows = rng.choice(len(train), size=min(att["n_baselines"], len(train)), replace=False)
     eg, hyper = {}, {}
-    for n, network in enumerate(config["networks"]):
-        net_seed = seed + 1000 * n  # as run_fold: the same fits as the run
+    for network in config["networks"]:
+        net_seed = network_seed(seed, network)  # as run_fold: the same fits as the run
         hyper[network], _ = tune(data, train, network, config, net_seed)
         model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
         image, static_t, _ = tensors(data, test, model.scaler)

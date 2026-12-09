@@ -124,9 +124,33 @@ def test_lifecourse_designs(data):
     assert ind.shape == (d.n, 4) and complete.any() and not complete.all()
     assert set(np.unique(ind[complete])) <= {0.0, 1.0}
     h = hypotheses(ind[complete])
-    assert h["null"].shape[1] == 0 and h["saturated"].shape[1] == 4 and h["mobility"].shape[1] == 3
+    assert h["null"].shape[1] == 0 and h["additive"].shape[1] == 4 and h["mobility"].shape[1] == 3
+    assert h["saturated"].shape[1] == 15 and (h["saturated"].sum(axis=1) <= 1).all()  # one term per path (D59)
     assert np.array_equal(h["accumulation"][:, 0], ind[complete].sum(axis=1))
     assert (h["mobility"].sum(axis=1) <= 1).all()
+    # nested: every hypothesis's terms are the same for everyone on the same path through 0/5/10/16
+    every = np.array([[a, b, c, e] for a in (0, 1) for b in (0, 1) for c in (0, 1) for e in (0, 1)], dtype=float)
+    every_h = hypotheses(every)
+    path = (every @ np.array([8, 4, 2, 1])).astype(int)
+    assert np.array_equal(path, np.arange(16))
+    for name, design in every_h.items():
+        assert len({tuple(r) for r in design}) <= 16
+    assert np.linalg.matrix_rank(np.column_stack([np.ones(16), every_h["saturated"]])) == 16
+
+
+def test_lifecourse_lrt_is_one_test_on_every_complete_case(data):
+    from utils.data_analysis_05_bcs70_cnn_comparisons import lifecourse_lrt
+
+    _, d = data
+    spec = {"row": "social_class", "disadvantaged": [0], "drop_statics": ["birth_class"]}
+    found = lifecourse_lrt(d, spec)
+    _, complete = lifecourse_indicators(d, spec)
+    assert found["n"] == int(complete.sum())
+    lr = found["against_saturated"]
+    assert {"null", "additive", "mobility", "accumulation", "critical_0"} <= set(lr)
+    assert lr["mobility"]["df"] == found["saturated_terms"] - 3 and lr["null"]["df"] == found["saturated_terms"]
+    assert all(v["deviance_above_saturated"] >= -1e-6 for v in lr.values())  # nested: never fits better
+    assert all(v["p"] is None or 0 <= v["p"] <= 1 for v in lr.values())
 
 
 def _format_net(d, kind, times=None):
@@ -183,6 +207,7 @@ def test_comparisons_command_on_the_fixture(data, tmp_path):
     assert "cognition_only_5/cnn - cognition_none/cnn" in gaps and "bmi_level/lightgbm_cells - original/lightgbm_cells" in gaps
     assert not any(k.startswith(("bmi_only_0", "bmi_only_5")) for k in gaps)
     assert "critical_0" in summary["lifecourse"]["against_saturated"]
+    assert "mobility" in summary["lifecourse"]["lrt"]["against_saturated"]  # D59: nested, tested once
     assert {"original/cnn", "child_only_16/cnn", "format/records"} <= set(summary["members_mean"])  # D56
     fmt = summary["gaps"]["format"]
     for name in ("flat", "records"):

@@ -25,10 +25,11 @@ seeds and grids):
   plus one encoding of parental manual class (``lifecourse.row`` == ``disadvantaged``) at
   0, 5, 10 and 16, among people seen at all four: ``critical_<age>`` (that age's indicator),
   ``early`` / ``late`` (sum at 0-5 / 10-16), ``accumulation`` (the count), ``mobility``
-  (the four paths between 0 and 16), ``saturated`` (all four indicators), and ``null``
-  (statics alone). Each is scored on the test fold and by its training-fold deviance:
-  the deviance above ``saturated`` is a likelihood-ratio statistic on ``saturated``'s extra
-  degrees of freedom, so a hypothesis close to it explains the timing pattern with fewer terms.
+  (the four paths between 0 and 16), ``additive`` (the four indicators), ``saturated`` (one
+  term per path through the four ages: 2^4 - 1 = 15, D59), and ``null`` (statics alone).
+  Every hypothesis is a function of the path, so each is nested in ``saturated``. Each is
+  scored on the test fold; the likelihood-ratio test against ``saturated`` is run once, on
+  every complete case (:func:`lifecourse_lrt`), not averaged over overlapping training folds.
 
 Every arm's metrics are keyed ``<arm>/<model>``; ``summarise`` adds the childhood and
 life-course gaps to analysis 04's. Per-person predictions stay on the machine (D22).
@@ -124,7 +125,6 @@ def childhood_arms(data: ChronicDataset, spec: dict[str, Any], rows: list[str] |
 
 # --- structured life course --------------------------------------------------------------------
 LIFECOURSE_AGES = (0, 5, 10, 16)
-NOT_NESTED = ("mobility",)  # its stable-manual path is the d0 x d16 interaction, not in the additive saturated model
 
 
 def lifecourse_indicators(data: ChronicDataset, spec: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
@@ -148,7 +148,40 @@ def hypotheses(d: np.ndarray) -> dict[str, np.ndarray]:
     out["accumulation"] = d.sum(axis=1)[:, None]
     # paths between birth and 16: up (manual -> not), down (not -> manual), stable manual; stable non-manual is the base
     out["mobility"] = np.column_stack([(d0 == 1) & (d16 == 0), (d0 == 0) & (d16 == 1), (d0 == 1) & (d16 == 1)]).astype(float)
-    out["saturated"] = d
+    out["additive"] = d
+    # every path through 0/5/10/16 its own term, never disadvantaged the base: every hypothesis above is nested in it
+    path = (d @ (2 ** np.arange(len(LIFECOURSE_AGES))[::-1])).astype(int)
+    out["saturated"] = (path[:, None] == np.arange(1, 2 ** len(LIFECOURSE_AGES))[None, :]).astype(float)
+    return out
+
+
+def lifecourse_lrt(data: ChronicDataset, spec: dict[str, Any]) -> dict[str, Any]:
+    """Each hypothesis against ``saturated`` on every complete case, once: deviance above it, df, chi-square p, AIC.
+
+    One fit per hypothesis on the whole task sample (in-sample inference, as Mishra et al. 2009), not an
+    average of p-values over the outer folds' overlapping training sets. Raw ``n`` / ``cases``: suppress
+    before writing. A path nobody took adds a term with no data; it is left out of ``saturated``'s df.
+    """
+    d, complete = lifecourse_indicators(data, spec)
+    keep_static = [i for i, s in enumerate(data.static_names) if s not in spec.get("drop_statics", [])]
+    rows = np.flatnonzero(complete)
+    y = data.y[rows]
+    designs = hypotheses(d[rows])
+    designs["saturated"] = designs["saturated"][:, designs["saturated"].any(axis=0)]  # paths someone took
+    deviance, terms = {}, {}
+    for name, design in designs.items():
+        Z = np.column_stack([data.static[rows][:, keep_static], design])
+        p = np.clip(_unpenalised().fit(Z, y).predict_proba(Z)[:, 1], 1e-9, 1 - 1e-9)
+        deviance[name] = float(2 * log_loss(y, p, normalize=False))
+        terms[name] = int(design.shape[1])
+    out = {"n": int(len(rows)), "cases": int(y.sum()), "saturated_terms": terms["saturated"], "against_saturated": {}}
+    for name in designs:
+        if name == "saturated":
+            continue
+        chi, df = deviance[name] - deviance["saturated"], terms["saturated"] - terms[name]
+        out["against_saturated"][name] = {"deviance_above_saturated": chi, "df": df,
+                                          "p": float(stats.chi2.sf(max(chi, 0.0), df)) if df > 0 else None,
+                                          "aic_above_saturated": chi - 2 * df}
     return out
 
 
@@ -245,10 +278,8 @@ def bcs70_summarise(per_fold: list[dict[str, Any]], config: dict[str, Any]) -> d
                 continue
             chi = np.array([f["lifecourse"]["deviance"][h] - f["lifecourse"]["deviance"]["saturated"] for f in per_fold])
             df = terms["saturated"] - terms[h]
+            # descriptive only: the test is `lifecourse_lrt`, once on every complete case
             lr[h] = {"deviance_above_saturated": float(chi.mean()), "df": int(df),
-                     "nested": h not in NOT_NESTED,
-                     "p_mean_fold": (float(np.mean([stats.chi2.sf(max(c, 0.0), df) for c in chi]))
-                                     if df > 0 and h not in NOT_NESTED else None),
                      "aic_above_saturated": float(np.mean(chi - 2 * df))}
         out["lifecourse"] = {
             "gaps": _gaps(per_fold, pairs),
@@ -256,8 +287,9 @@ def bcs70_summarise(per_fold: list[dict[str, Any]], config: dict[str, Any]) -> d
             "n_train": [f["lifecourse"]["n_train"] for f in per_fold],
             "n_test": [f["lifecourse"]["n_test"] for f in per_fold],
             "cases_test": [f["lifecourse"]["cases_test"] for f in per_fold],
-            "note": "deviance and AIC on the training fold (one hypothesis = statics + its terms); a hypothesis whose "
-                    "deviance is near the saturated model's on fewer terms (AIC above saturated < 0) explains the "
-                    "timing pattern. Mobility (3 terms) is not nested in the additive saturated model (4 terms): compare it by AIC only.",
+            "note": "against_saturated: training-fold deviance and AIC, averaged over folds, descriptive. The test is "
+                    "lrt (every complete case, once): a hypothesis whose deviance is near the saturated model's (one "
+                    "term per path through 0/5/10/16) on fewer terms explains the timing pattern. Every hypothesis is "
+                    "nested in saturated (D59).",
         }
     return out

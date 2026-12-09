@@ -210,18 +210,28 @@ def _oe(per: dict[int, dict], model: str, folds: list[int]) -> np.ndarray:
 
 def describe(mask: np.ndarray, per: dict[int, dict], y: np.ndarray, p: dict[str, np.ndarray],
              conc: dict[str, np.ndarray], models: list[str], networks: list[str], comparators: list[str],
-             report) -> dict[str, Any]:
-    """A group's size, rate, each model's O - E, concordances and AUC, and each network's gaps."""
+             report, n_folds: int) -> dict[str, Any]:
+    """A group's size, rate, each model's O - E, concordances and AUC, and each network's gaps.
+
+    Fold-paired statistics (the O - E interval, the gaps) only when every one of the ``n_folds`` folds has
+    ``min_cell`` cases and controls in the group (``complete_folds``, D59). Keeping only the folds that pass
+    would keep the folds with more cases than average, which biases O - E upward on a small group and leaves
+    a 1-2 df interval. Every group that passes ``min_cell`` overall gets the pooled ``oe_pooled`` (observed
+    rate minus mean predicted risk) instead, with no interval.
+    """
     case = y == 1
     out: dict[str, Any] = {"n": report.count(int(mask.sum())), "cases": report.count(int((mask & case).sum()))}
     if (mask & case).sum() < report.min_cell or (mask & ~case).sum() < report.min_cell:
         return out
-    folds = sorted(per)
+    complete = len(per) == n_folds
+    folds = sorted(per) if complete else []
     out["rate"] = float(y[mask].mean())
-    out["folds"] = len(folds)
+    out["folds"] = len(per)
+    out["complete_folds"] = complete
     out["models"] = {m: {"mean_p": float(p[m][mask].mean()), "auc": float(roc_auc_score(y[mask], p[m][mask])),
                          "conc_cases": float(conc[m][mask & case].mean()),
                          "conc_controls": float(conc[m][mask & ~case].mean()),
+                         "oe_pooled": float(y[mask].mean() - p[m][mask].mean()),
                          **({"oe": paired_gap([per[f][m]["observed"] for f in folds],
                                               [per[f][m]["predicted"] for f in folds])} if len(folds) > 1 else {})}
                      for m in models}
@@ -232,11 +242,12 @@ def describe(mask: np.ndarray, per: dict[int, dict], y: np.ndarray, p: dict[str,
 
 
 def contrast(per_a: dict[int, dict], per_b: dict[int, dict], models: list[str], networks: list[str],
-             comparators: list[str]) -> dict[str, Any]:
-    """Group a minus group b over their common folds: each network's gaps, and each model's O - E."""
+             comparators: list[str], n_folds: int) -> dict[str, Any]:
+    """Group a minus group b over the folds, each network's gaps and each model's O - E: only when both groups
+    pass ``min_cell`` in every fold (D59), so no fold is kept for having more cases than average."""
     folds = sorted(set(per_a) & set(per_b))
-    out: dict[str, Any] = {"folds": len(folds)}
-    if len(folds) < 2:
+    out: dict[str, Any] = {"folds": len(folds), "complete_folds": len(folds) == n_folds}
+    if len(folds) < n_folds or len(folds) < 2:
         return out
     out["gaps"] = {net: {ref: {metric: paired_gap(_gap(per_a, net, ref, metric, folds), _gap(per_b, net, ref, metric, folds))
                                for metric in METRICS} for ref in comparators if ref != net} for net in networks}
@@ -278,14 +289,14 @@ def summarise(data: ChronicDataset, folds: list[tuple[np.ndarray, np.ndarray]], 
         acc = counts["accumulation"]
         out["accumulation_counts"] = {"enough_factors_observed": report.count(acc["enough_factors_observed"]),
                                       "persistent": report.counts(acc["persistent"])}
-    out["all"] = describe(everyone, per["all"], y, p, conc, models, networks, comparators, report)
-    out["groups"] = {name: describe(mask, per[name], y, p, conc, models, networks, comparators, report)
+    out["all"] = describe(everyone, per["all"], y, p, conc, models, networks, comparators, report, len(folds))
+    out["groups"] = {name: describe(mask, per[name], y, p, conc, models, networks, comparators, report, len(folds))
                      for name, mask in groups.items()}
     bins_seen = data.M.any(axis=1).sum(axis=1)  # events are easier to see with more observations
     for name, mask in {"all": everyone, **groups}.items():
         if mask.sum() >= k:
             (out["all"] if name == "all" else out["groups"][name])["observed_bins"] = float(bins_seen[mask].mean())
-    compared = {f"{a} vs {b}": {"group": a, "reference": b, **contrast(per[a], per[b], models, networks, comparators)}
+    compared = {f"{a} vs {b}": {"group": a, "reference": b, **contrast(per[a], per[b], models, networks, comparators, len(folds))}
                 for a, b in pairs}
     for net in networks:  # Holm over the contrasts of each network, comparator and metric
         for ref in comparators:
