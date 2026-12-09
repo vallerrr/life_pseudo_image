@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 import torch
 
-from utils.data_analysis_04_hrs_chronic_cnn import BinPool, bins_seen, build_network, grad_cam
+from utils.data_analysis_04_hrs_chronic_cnn import BinPool, bins_seen, build_network
 
 H, K = 6, 8
 
@@ -83,7 +82,7 @@ def _image(n: int = 5, C: int = 3) -> torch.Tensor:
     {"type": "kernel_cnn", "hidden": 4, "stages": [[{"kernel": [1, 3], "dilation": 1}], [{"kernel": [1, 3], "dilation": 2}],
                                                    [{"kernel": [1, 3], "dilation": 4}]]},
 ])
-def test_both_conv_networks_pool_over_the_observed_bins_and_keep_grad_cam(architecture) -> None:
+def test_both_conv_networks_pool_over_the_observed_bins(architecture) -> None:
     hyper = {"width": 4, "dropout": 0.0}
     torch.manual_seed(0)
     old = build_network("cnn", architecture, 3, K, hyper)
@@ -97,8 +96,6 @@ def test_both_conv_networks_pool_over_the_observed_bins_and_keep_grad_cam(archit
     net = build_network("cnn", {**architecture, "pooling": "attention", "age": True}, 3, K, hyper).eval()
     out = net(image, static)
     assert out.shape == (5,) and torch.isfinite(out).all()
-    cam = grad_cam(net, image, static)
-    assert cam.shape == (5, 3, K) and np.isfinite(cam).all()
     assert bins_seen(image)[0, 4:].sum() == 0
 
 

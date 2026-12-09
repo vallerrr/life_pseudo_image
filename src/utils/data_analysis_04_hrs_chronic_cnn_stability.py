@@ -43,7 +43,7 @@ from sklearn.metrics import roc_auc_score
 from utils.data_analysis_02_pseudo_image_cnn_model import expected_gradients
 from utils.data_analysis_04_hrs_chronic_cnn import (
     _fit_network,
-    grad_cam,
+    eg_observed_reference,
     household_folds,
     predict,
     seed_for,
@@ -182,11 +182,8 @@ def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.
             image, static, _ = tensors(source, test, scaler)
             baselines = tensors(source, train, scaler)[0][baseline_rows]
             eg = expected_gradients(model, image[explain], static[explain], baselines, att["n_samples"], net_seed + 3,
-                                    target=torch.sigmoid)
-            found = {"eg": eg}
-            if hasattr(model, "features"):
-                found["gradcam"] = grad_cam(model, image[explain], static[explain])
-            return found
+                                    target=torch.sigmoid, observed_reference=eg_observed_reference(config))
+            return {"eg": eg}  # Grad-CAM dropped (D58)
 
         for r in range(spec["seeds"]):
             model, scaler, _ = _fit_network(data, train, network, hyper, config, net_seed + 10 * (r + 1),
@@ -241,8 +238,8 @@ def summarise(folds: list[dict[str, Any]], config: dict[str, Any]) -> dict[str, 
             perms = [compare_maps(f["maps"][f"{key}/seed0"], f["maps"][f"{key}/perm{p}"], top)
                      for f in folds for p in range(spec["permutations"])]
             result["permutation"][key] = {m: float(np.nanmean([s[m] for s in perms])) for m in perms[0]}
-    # Across models: Expected Gradients of every network, Grad-CAM of the CNNs, LightGBM's SHAP.
-    references = [f"{net}/eg" for net in networks] + [f"{net}/gradcam" for net in networks if "gradcam" in kinds[net]]
+    # Across models: Expected Gradients of every network and LightGBM's SHAP.
+    references = [f"{net}/eg" for net in networks]
     references.append("lightgbm_cells/shap")
     for a, b in itertools.combinations(references, 2):
         pairs = [compare_maps(f["maps"][f"{a}/seed0"], f["maps"][f"{b}/seed0"], top) for f in folds]

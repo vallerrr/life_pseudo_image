@@ -13,12 +13,10 @@ import torch
 from fixtures import rand_hrs_fixture as fx
 from utils import shared_paths as P
 from utils.data_analysis_04_hrs_chronic_cnn import (
-    PseudoImageClassifier,
     RecurrentClassifier,
     average_image,
     average_image_figure,
     build_classifier,
-    grad_cam,
     household_folds,
 )
 from utils.data_creation_01_hrs_schema_report import schema_report, stem_of
@@ -386,13 +384,6 @@ def test_extended_recodes() -> None:
 
 
 # --- the network --------------------------------------------------------------------------
-def test_grad_cam_is_a_non_negative_map_on_the_input_grid() -> None:
-    torch.manual_seed(0)
-    model = PseudoImageClassifier(12, 2, 8, ((4, 5),), (1, 2, 4), 8, 0.0).eval()
-    cam = grad_cam(model, torch.randn(5, 3, 12, 12), torch.randn(5, 2))
-    assert cam.shape == (5, 12, 12) and (cam >= 0).all()
-
-
 def test_rnn_reads_the_first_and_the_last_bin() -> None:
     torch.manual_seed(0)
     model = RecurrentClassifier(12, 2, 8, 1, 0.0).eval()
@@ -553,11 +544,12 @@ def test_the_analysis_runs_end_to_end_on_the_fixture(fixture_path, tmp_path) -> 
     tuning = section["folds"][0]["benchmarks"]
     assert {"lightgbm_snapshot", "lightgbm_summary", "lightgbm_cells", "elastic_net_cells"} <= set(tuning)
     rows = len(EXTENDED)
-    assert np.array(section["maps"]["cnn"]["gradcam"]["difference"], dtype=float).shape == (rows, 12)
+    assert np.array(section["maps"]["cnn"]["eg_abs"]["difference"], dtype=float).shape == (rows, 12)
     assert np.array(section["maps"]["rnn"]["eg_signed"]["all"], dtype=float).shape == (rows, 12)
     assert len(body["meta"]["channel_domains"]) == rows and len(body["meta"]["static_names"]) == len(STATICS)
     assert set(section["dataset"]["static_missing_fraction"]) == set(body["meta"]["static_names"])
-    assert "gradcam" not in section["maps"]["rnn"]  # Grad-CAM needs conv layers
+    assert all(set(kinds) == {"eg_signed", "eg_abs"} for kinds in section["maps"].values())  # no Grad-CAM (D58)
+    assert body["config"]["attribution"]["reference"] == "observed"
     sanity = section["folds"][0]["sanity"]
     assert {"cnn_param_random_eg_mass_ratio", "rnn_label_random_eg_similarity"} <= set(sanity)
     # D56: every network an ensemble of ensemble_folds members, each also scored alone
@@ -623,12 +615,12 @@ def test_kernel_experiment_runs_every_arm_on_the_fixture(fixture_path, tmp_path)
     section = body["conditions"]["diabe"]
     assert set(section["metrics_mean"]) == set(config["networks"])  # no benchmarks, no RNN
     for arm in config["networks"]:
-        assert np.array(section["maps"][arm]["gradcam"]["difference"], dtype=float).shape == (len(EXTENDED), 12)
+        assert np.array(section["maps"][arm]["eg_abs"]["difference"], dtype=float).shape == (len(EXTENDED), 12)
     figures = type("Args", (), {"report": str(report), "reference": [("rnn", "0.750")]})()
     style_dir = tmp_path / "figs"
     module.savedir = lambda style: style_dir  # keep the test's figures out of output/
     module.figures(figures)
-    assert len(list(style_dir.glob("kernels_diabe_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])
+    assert len(list(style_dir.glob("kernels_diabe_*"))) == 2 * len(module.load_style(module.NOTEBOOK)["formats"])  # AUC, |EG|
 
 
 def test_row_permutation_round_trips() -> None:
@@ -658,7 +650,8 @@ def test_stability_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     report = next(tmp_path.glob("04_hrs_chronic_cnn_stability_*.json"))
     body = json.loads(report.read_text())
     summary = body["conditions"]["diabe"]["summary"]
-    assert {"cnn/eg", "cnn/gradcam", "rnn/eg", "k1x5/gradcam"} <= set(summary["seed"])
+    assert {"cnn/eg", "rnn/eg", "k1x5/eg"} <= set(summary["seed"])
+    assert not any("gradcam" in key for key in summary["seed"])  # D58
     assert "rnn/eg ~ lightgbm_cells/shap" in summary["cross_model"]
     assert len(summary["faithfulness"]["cnn"]["top_auc"]) == 2
     style_dir = tmp_path / "figs"
@@ -1289,8 +1282,36 @@ def test_pooling_profile_runs_every_arm_on_the_fixture(fixture_path, tmp_path) -
     section = json.loads(report.read_text())["conditions"]["death"]
     assert set(section["metrics_mean"]) == set(config["networks"]) == set(section["members_mean"])
     assert "cnn_masked_age" in section["metrics_mean"]
-    assert "gradcam" in section["maps"]["cnn_attention_age"] and "gradcam" not in section["maps"]["records"]
+    assert all("gradcam" not in kinds for kinds in section["maps"].values())
     style_dir = tmp_path / "figs"
     module.savedir = lambda style: style_dir
     module.figures(type("Args", (), {"report": str(report), "reference": None})())
-    assert len(list(style_dir.glob("pooling_death_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])
+    assert len(list(style_dir.glob("pooling_death_*"))) == 2 * len(module.load_style(module.NOTEBOOK)["formats"])  # AUC, |EG|
+
+
+def test_eg_check_profile_reports_both_controls_in_every_fold(fixture_path, tmp_path) -> None:
+    """D58: the `eg_check` profile, shrunk: records, the attention CNN and the RNN, label control every fold."""
+    spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("eg_check")
+    smoke = module.load_config("smoke")
+    assert set(config["networks"]) == {"rnn", "cnn_attention_age", "records"}
+    assert config["attribution"]["reference"] == "observed" and config["attribution"]["n_baselines"] == 200
+    for name, arm in config["networks"].items():
+        kind = "cnn" if name.startswith("cnn") else "rnn"
+        own = {k: arm["architecture"][k] for k in ("pooling", "age", "type") if k in arm["architecture"]}
+        arm["architecture"] = {**smoke["networks"][kind]["architecture"], **own}
+        arm["grid"] = smoke["networks"][kind]["grid"]
+    config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "training", "attribution", "device")})
+    config["sanity"]["label_random_folds"] = list(range(config["outer_folds"]))
+    args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,
+                             "conditions": None, "status_bin": None})()
+    module.run(args, config)
+    section = json.loads(next(tmp_path.glob("04_hrs_chronic_cnn_run_*.json")).read_text())["conditions"]["death"]
+    for fold in section["folds"]:
+        for network in config["networks"]:
+            for control in ("param_random", "label_random"):
+                for measure in ("similarity", "mass_ratio"):
+                    assert f"{network}_{control}_eg_{measure}" in fold["sanity"]
+        assert not any("gradcam" in key for key in fold["sanity"])

@@ -160,8 +160,17 @@ def pattern_groups(data: ChronicDataset, spec: dict[str, Any]) -> tuple[dict[str
 
 # --- per fold: out-of-fold predictions (stay local) -----------------------------------------------
 def pattern_networks(config: dict[str, Any]) -> dict[str, Any]:
-    """The run's networks first (so they keep the run's seeds), then the extra ones."""
-    return {**config["networks"], **(config["patterns"].get("extra_networks") or {})}
+    """The run's networks first (so they keep the run's seeds), then the extra ones.
+
+    An extra network the run already fits (records, once it is a main network) is fitted once, as
+    the run's; an extra of the same name with another specification is refused, not overwritten.
+    """
+    out = dict(config["networks"])
+    for name, spec in (config["patterns"].get("extra_networks") or {}).items():
+        if name in out and out[name] != spec:
+            raise ValueError(f"patterns.extra_networks.{name} differs from networks.{name}; rename one")
+        out.setdefault(name, spec)
+    return out
 
 
 def patterns_fold(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],

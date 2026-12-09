@@ -33,7 +33,7 @@ import numpy as np
 from scipy import stats
 from sklearn.metrics import roc_auc_score
 
-from utils.data_analysis_04_hrs_chronic_cnn import fit_ensemble, household_folds, tensors, tune
+from utils.data_analysis_04_hrs_chronic_cnn import eg_observed_reference, fit_ensemble, household_folds, tensors, tune
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import _last_values, fit_benchmarks
 from utils.shared_hrs_chronic import ChronicDataset
 
@@ -58,7 +58,8 @@ def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, 
         image, static_t, _ = tensors(data, test, model.scaler)
         p[network] = model.predict(image, static_t)
         baselines = tensors(data, train, model.scaler)[0][baseline_rows]
-        eg[network] = model.expected_gradients(image, static_t, baselines, att["n_samples"], net_seed + 3)
+        eg[network] = model.expected_gradients(image, static_t, baselines, att["n_samples"], net_seed + 3,
+                                               eg_observed_reference(config))
     return {"p": p, "eg": eg, "hyperparameters": hyper, "baseline_rows": baseline_rows}
 
 

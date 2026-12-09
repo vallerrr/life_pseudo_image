@@ -75,6 +75,7 @@ paper claims (question 12).
 | D55 | Life patterns: persistent risk factors counted (accumulation) and sudden changes dated by age window (sensitive period), against each model's out-of-fold risk, concordance and AUC; HRS 6-year death, BCS70 degree by 34; `patterns` command | `method` |
 | D56 | Every network fit is a K-fold ensemble (`training.ensemble_folds: 5`): K members, each trained on all but one household fold and early-stopped on it, P(case) and EG their means, each member also scored alone (`members_mean`); tuning early-stops on the inner validation fold. Stability stays single-network with one split for all seeds; pathways' replicates are ensembles. `ensemble_folds: 1` = every run before D56. First run: 6-year death (ledger) | `method` |
 | D57 | CNN pooling over bins (`architecture.pooling`: mean / masked_mean / attention, `age` term on the bins' ages); default stays mean; `pooling` profile on HRS death, depression, diabetes and BCS70 degree, Malaise, obesity against the records GRU. Run 2026-12-09 (ledger) | `method` |
+| D58 | Before the rerun: Grad-CAM dropped (EG only); EG references drawn from baselines who observed each cell (`attribution.reference: observed`, 200 baselines); the randomisation control keeps the prevalence intercept; label-control splits stratify on the shuffled labels; HRS profiles merge recursively; model names checked before any data; `eg_check` profile (6-year death, records / attention CNN / RNN, both controls every fold). Built, not run | `method` |
 
 ## 2. Ledger
 
@@ -91,7 +92,7 @@ HRS rows dated before 2026-11-09 come from the v1 file with the D23/D25 design; 
 | realized attrition, range over scenarios | 0.2969–0.3030 (target 0.30) | D03 | 2026-08-29 |
 | missing cell fraction, range over scenarios | 0.4549–0.4565 | D02 | 2026-08-29 |
 | generation time per scenario at N = 10,000 | 1.25–1.51 s | — | 2026-08-29 |
-| unit tests passing (all suites) | 192 / 192 | D08, D09, D18, D22–D57 | 2026-12-08 |
+| unit tests passing (all suites) | 201 / 201 | D08, D09, D18, D22–D58 | 2026-12-09 |
 | true-hazard ceiling, `critical_period`, AUC at bin 20 / C-index / interval NLL | 0.710 / 0.659 / 0.110 | D08 | 2026-10-14 |
 | cohort + sex alone (true coefficients), `critical_period`, AUC at bin 20 | 0.599 | D08 | 2026-10-14 |
 | CNN `study` shard time on Apple GPU, N = 2k / 5k / 10k / 20k (fold 0, upper bound) | 49 / 124 / 211 / 498 s | D09 | 2026-10-14 |

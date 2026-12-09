@@ -318,6 +318,7 @@ def expected_gradients(
     seed: int,
     chunk: int = 64,
     target: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    observed_reference: bool = False,
 ) -> np.ndarray:
     """Per-person Expected Gradients on the value plane, ``(n, C, T)``.
 
@@ -328,12 +329,22 @@ def expected_gradients(
     the explicand's own. A cell the explicand never observed is held at its own
     value too, so (x - x') is zero there and it receives no attribution: a model
     cannot be credited for reading a value nobody measured.
+
+    ``observed_reference`` (analysis 04/05): each cell's reference is drawn from the
+    baselines who *observed* that cell, uniformly and separately per cell, so a sparse
+    row is not compared with the imputed value of baselines who never answered it,
+    which shrinks ``x - x'`` there. A cell no baseline observed keeps the default draw
+    (plane 1 is the mask). False is every earlier map, analyses 02 and 03 included.
     """
     model.eval()
     device = next(model.parameters()).device
     image, static, baselines = image.to(device), static.to(device), baselines.to(device)
     rng = np.random.default_rng(seed)
     out = np.empty((image.shape[0],) + tuple(image.shape[2:]), dtype=np.float32)
+    if observed_reference:
+        seen = baselines[:, 1] > 0.5                                     # (B, C, T)
+        n_seen = seen.sum(dim=0)                                         # observers per cell
+        observers = torch.argsort((~seen).to(torch.int8), dim=0, stable=True)  # observers first, per cell
     for start in range(0, image.shape[0], chunk):
         x = image[start : start + chunk]
         b = x.shape[0]
@@ -342,7 +353,14 @@ def expected_gradients(
 
         x_rep = x.repeat_interleave(n_samples, dim=0)
         values = x_rep[:, 0]
-        reference = torch.where(x_rep[:, 1] > 0.5, baselines[pick, 0], values)
+        drawn = baselines[pick, 0]
+        if observed_reference:
+            u = torch.from_numpy(rng.random((b * n_samples, *values.shape[1:])).astype(np.float32)).to(device)
+            k = torch.minimum((u * n_seen).long(), (n_seen - 1).clamp(min=0))  # the k-th observer of each cell
+            who = torch.gather(observers, 0, k)
+            observed_draw = torch.gather(baselines[:, 0], 0, who)
+            drawn = torch.where(n_seen > 0, observed_draw, drawn)
+        reference = torch.where(x_rep[:, 1] > 0.5, drawn, values)
         point = (reference + alpha * (values - reference)).requires_grad_(True)
         path = torch.cat([point[:, None], x_rep[:, 1:]], dim=1)
 

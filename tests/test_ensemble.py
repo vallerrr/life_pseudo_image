@@ -17,6 +17,7 @@ from utils.data_analysis_04_hrs_chronic_cnn import (
     household_folds,
     member_metrics,
     members_mean,
+    randomised_classifier,
     tensors,
     tune,
 )
@@ -195,16 +196,12 @@ def test_ensemble_prediction_and_maps_are_the_members_means() -> None:
         assert np.allclose(eg, whole, atol=1e-5)  # EG is linear in the explained output
         assert eg.shape == (30, C, K)
 
-        if network == "cnn":
-            assert ens.convolutional
-            cams = [cnn_module.grad_cam(m, image, static) for m in ens.members]
-            assert np.allclose(ens.grad_cam(image, static), np.mean(cams, axis=0), atol=1e-6)
-        else:
-            assert not ens.convolutional
-
         control = ens.randomised(99)
         assert len(control.members) == 3 and control.scaler is ens.scaler
         assert not np.allclose(control.predict(image, static), ens.predict(image, static))
+        for m, r in zip(ens.members, control.members):  # D58: the prevalence intercept is kept, nothing else
+            assert torch.equal(m.head[-1].bias, r.head[-1].bias)
+            assert not torch.equal(m.head[-1].weight, r.head[-1].weight)
 
 
 def test_member_metrics_score_each_member_alone() -> None:
@@ -245,3 +242,63 @@ def test_a_seed_refit_can_keep_the_held_out_households(monkeypatch) -> None:
     (t0, v0, s0), (t1, v1, s1), (t2, v2, _) = seen
     assert torch.equal(t0, t1) and torch.equal(v0, v1) and s0 != s1
     assert not (v0.shape == v2.shape and torch.equal(v0, v2))
+
+
+def test_shuffled_label_splits_stratify_on_the_shuffled_labels() -> None:
+    """D58: the label-randomisation control's members stop on folds balanced for the labels they learn."""
+    data = dataset(n=200, cases=0.0)
+    data.y[:] = 0
+    data.y[:40] = 1
+    rows = np.arange(data.n)
+    shuffled = np.zeros(data.n)
+    shuffled[[100, 101, 120, 121, 140, 141, 160, 161, 180, 181, 190, 191]] = 1  # six households
+    lacking_old = lacking_new = 0
+    for seed in range(20):
+        old = ensemble_splits(data, rows, 5, seed)               # stratified on data.y, as before D58
+        new = ensemble_splits(data, rows, 5, seed, y=shuffled)
+        lacking_old += any(shuffled[stop].sum() == 0 for _, stop in old)
+        lacking_new += any(shuffled[stop].sum() == 0 for _, stop in new)
+    assert lacking_new == 0 and lacking_old > 10  # on data.y a stop part often had no shuffled case
+
+
+def test_randomised_classifier_keeps_only_the_output_bias() -> None:
+    data = dataset()
+    ens = fit_ensemble(data, np.arange(data.n), "rnn", RNN_HYPER, config(2), seed=3)
+    model = ens.members[0]
+    clone = randomised_classifier(model, 7)
+    same = {k for k, v in model.state_dict().items() if torch.equal(v, clone.state_dict()[k])}
+    assert same == {"head.%d.bias" % (len(model.head) - 1)}
+
+
+def test_eg_reference_from_observed_cells_only() -> None:
+    """D58: a reference value comes from a baseline who observed that cell, never an imputed one."""
+    torch.manual_seed(0)
+    n_base = 40
+    values = torch.randn(n_base, C, K)
+    seen = torch.rand(n_base, C, K) < 0.3
+    seen[:, 0, 0] = False                  # a cell no baseline observed
+    baselines = torch.stack([torch.where(seen, values, torch.full_like(values, 99.0)),  # 99: the imputed value
+                             seen.float(), torch.zeros(n_base, C, K)], dim=1)
+    image = torch.stack([torch.randn(6, C, K), torch.ones(6, C, K), torch.zeros(6, C, K)], dim=1)
+    recorded = []
+
+    class Probe(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.unused = nn.Parameter(torch.zeros(1))  # EG reads the device from a parameter
+
+        def forward(self, x, static):
+            recorded.append(x[:, 0].detach().clone())
+            return x[:, 0].sum(dim=(1, 2))
+
+    # alpha * (x - x') + x' = point; with the Probe the gradient is 1, so EG = mean of (x - x')
+    eg_any = expected_gradients(Probe(), image, torch.zeros(6, 2), baselines, 64, 1, target=lambda o: o)
+    eg_obs = expected_gradients(Probe(), image, torch.zeros(6, 2), baselines, 64, 1, target=lambda o: o,
+                                observed_reference=True)
+    reference_obs = image[:, 0].numpy() - eg_obs           # the mean reference per person and cell
+    reference_any = image[:, 0].numpy() - eg_any
+    assert (reference_any[:, 1:, :] > 20).any()            # the old draw reaches imputed values
+    observed_cells = seen.any(dim=0).numpy()
+    observed_cells[0, 0] = False
+    assert (np.abs(reference_obs[:, observed_cells]) < 5).all()  # only real, observed values
+    assert np.allclose(reference_obs[:, 0, 0], reference_any[:, 0, 0])  # nobody observed it: the old draw

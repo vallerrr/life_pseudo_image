@@ -18,14 +18,13 @@ through: metrics and per-cell means over at least ``min_cell`` people (D22).
   fold, P(case) their mean; so every training household is learnt from, as the benchmarks'
   final refits use all of it. Each member is also scored alone. ``ensemble_folds: 1`` is
   the single network, early-stopped on a held-out 20%, of every run before D56.
-* **Activation maps.** Grad-CAM on the encoder's last layer: the gradient of the logit,
-  averaged over each feature map, weights the maps, and the positive part of the sum
-  is the cell's activation (Selvaraju et al.). Padding keeps the last layer on the
-  input grid, so no upsampling is needed; it needs conv layers, so the RNN has none.
-  Expected Gradients (analysis 02's), for both networks, explains
-  the predicted probability on the input values themselves, signed. Both are averaged
-  per cell over the test people who *observed* that cell (as ``population_map``),
-  separately for cases and controls.
+* **Attribution maps.** Expected Gradients (analysis 02's), for every network, explains
+  the predicted probability on the input values themselves, signed; with
+  ``attribution.reference: observed`` each cell's reference comes from training people who
+  observed it (D58). It is averaged per cell over the test people who *observed* that cell
+  (as ``population_map``), separately for cases and controls. Grad-CAM was dropped (D58):
+  the 1x1 collapse weights each row separately, so one weight per feature map does not fit
+  it, even kernel heights shift its rows, and it failed the randomisation check.
 * **Controls.** Every fold: the same network with re-drawn weights. Chosen folds: the
   network refitted on shuffled labels. Each reported as Spearman similarity to the
   model's map *and* the ratio of attribution mass -- similarity alone is blind to scale
@@ -62,7 +61,6 @@ from utils.shared_hrs_chronic import ChronicDataset
 from utils.shared_model_input import fit_standardiser
 from utils.shared_reproducibility import stable_seed
 
-MODELS = (*BENCHMARKS, "cnn", "rnn")
 
 
 def seed_for(condition: str, status_bin: int, tag: str) -> int:
@@ -530,31 +528,6 @@ def predict(model: nn.Module, image: torch.Tensor, static: torch.Tensor) -> np.n
     return torch.sigmoid(model(image.to(device), static.to(device))).cpu().numpy().astype(np.float64)
 
 
-def grad_cam(model: nn.Module, image: torch.Tensor, static: torch.Tensor, chunk: int = 256) -> np.ndarray:
-    """Per-person Grad-CAM of the logit on the last conv layer(s), ``(n, C, K)``.
-
-    Each last-layer tensor contributes its gradient-weighted sum of feature maps. A map
-    that a whole-axis kernel collapsed to one row (``trajectory``) or one bin
-    (``cross_section``) is spread along that axis: it says which variable, or which age,
-    and nothing finer. The contributions are added before the positive part is taken.
-    """
-    model.eval()
-    device = next(model.parameters()).device
-    C, K = image.shape[2:]
-    out = []
-    for start in range(0, image.shape[0], chunk):
-        x = image[start : start + chunk].to(device)
-        features = model.features(x)
-        logit = model.head_from(features, static[start : start + chunk].to(device), bins_seen(x))
-        grads = torch.autograd.grad(logit.sum(), features)  # people are independent in eval mode
-        total = 0
-        for f, g in zip(features, grads):
-            cam = (g.mean(dim=(2, 3), keepdim=True) * f).sum(dim=1)  # (B, rows, bins)
-            total = total + cam.expand(-1, C, K) if cam.shape[1:] != (C, K) else total + cam
-        out.append(F.relu(total).detach().cpu().numpy())
-    return np.concatenate(out).astype(np.float32)
-
-
 # --- metrics --------------------------------------------------------------------------
 def classification_metrics(y: np.ndarray, p: np.ndarray, groups: int = 10) -> dict[str, float]:
     p = np.clip(p, 1e-6, 1 - 1e-6)
@@ -647,14 +620,16 @@ def ensemble_size(config: dict[str, Any]) -> int:
     return int(config["training"].get("ensemble_folds", 1))
 
 
-def ensemble_splits(data: ChronicDataset, rows: np.ndarray, k: int, seed: int) -> list[tuple[np.ndarray, np.ndarray]]:
+def ensemble_splits(data: ChronicDataset, rows: np.ndarray, k: int, seed: int,
+                    y: np.ndarray | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
     """``k`` household folds of ``rows``, stratified on the outcome, as (fit, stop) row pairs: every household
     is in exactly one stop part and in the other ``k - 1`` fit parts.
 
     ``k`` is capped at the households holding the rarer class (at least 2), so a small learning-curve
-    share keeps a case in every stop part where it can.
+    share keeps a case in every stop part where it can. ``y`` (one per row of ``rows``) replaces the
+    outcome, so the shuffled-label control stratifies on the labels it trains on.
     """
-    y, house = data.y[rows], data.household[rows]
+    y, house = (data.y[rows] if y is None else np.asarray(y)), data.household[rows]
     rarer = min(np.unique(house[y == c]).size for c in (0, 1))
     k = max(2, min(k, rarer, np.unique(house).size))
     return [(rows[f], rows[s]) for f, s in household_folds(y, house, k, seed)]
@@ -680,25 +655,85 @@ class Ensemble:
         return self.member_predictions(image, static).mean(axis=0)
 
     def expected_gradients(self, image: torch.Tensor, static: torch.Tensor, baselines: torch.Tensor, n_samples: int,
-                           seed: int) -> np.ndarray:
+                           seed: int, observed_reference: bool = False) -> np.ndarray:
         """EG of the ensemble's P(case): the mean of the members' maps, one member in memory at a time."""
         total = 0
         for m in self.members:
-            total = total + expected_gradients(m, image, static, baselines, n_samples, seed, target=torch.sigmoid)
+            total = total + expected_gradients(m, image, static, baselines, n_samples, seed, target=torch.sigmoid,
+                                               observed_reference=observed_reference)
         return (total / len(self.members)).astype(np.float32)
 
-    @property
-    def convolutional(self) -> bool:
-        return hasattr(self.members[0], "features")
-
-    def grad_cam(self, image: torch.Tensor, static: torch.Tensor) -> np.ndarray:
-        """The members' Grad-CAM maps, averaged per person."""
-        return (sum(grad_cam(m, image, static) for m in self.members) / len(self.members)).astype(np.float32)
-
     def randomised(self, seed: int) -> Ensemble:
-        """Every member's weights re-drawn (``randomised_copy``), each with its own seed."""
-        return Ensemble([randomised_copy(m, seed + k * MEMBER_STRIDE) for k, m in enumerate(self.members)],
+        """Every member's weights re-drawn (:func:`randomised_classifier`), each with its own seed."""
+        return Ensemble([randomised_classifier(m, seed + k * MEMBER_STRIDE) for k, m in enumerate(self.members)],
                         self.scaler, self.epochs)
+
+
+def randomised_classifier(model: nn.Module, seed: int) -> nn.Module:
+    """Adebayo parameter randomisation (``randomised_copy``), keeping the output bias.
+
+    That bias is the prevalence intercept (``fit_classifier`` starts it at the training log-odds):
+    not a weight on any cell, as analysis 02's per-bin baseline, which ``randomised_copy`` keeps
+    (D09). Re-drawn, it moves every P(case) toward 0.5 on a rare outcome (new depression 9%,
+    dementia 4%), and the control map then shows the probability scale, not the weights (D58).
+    """
+    clone = randomised_copy(model, seed)
+    with torch.no_grad():
+        clone.head[-1].bias.copy_(model.head[-1].bias)
+    return clone
+
+
+def check_model_names(config: dict[str, Any], command: str) -> None:
+    """Every model a command's settings name is one it fits, checked before any data is read.
+
+    Settings name models by key (``subgroups.consensus``, ``comparisons.ensemble.stacks``,
+    ``patterns.gap_models``, ...); a profile whose networks differ, say records in place of the
+    RNN, would otherwise fail hours in, or silently drop a panel.
+    """
+    networks = set(config["networks"])
+    problems: list[str] = []
+
+    def need(where: str, names, available: set[str]) -> None:
+        missing = sorted({n for n in names if n not in available})
+        if missing:
+            problems.append(f"{where} names {missing}, not among {sorted(available)}")
+
+    if command == "subgroups":
+        spec = config["subgroups"]
+        available = set(spec["benchmarks"]) | networks
+        need("subgroups.consensus", spec["consensus"], available)
+        need("subgroups.comparators", spec["comparators"], available)
+        need("subgroups.reference", [spec["reference"]], available)
+    elif command == "comparisons":
+        from utils.data_analysis_04_hrs_chronic_cnn_comparisons import STACKABLE_BENCHMARKS
+
+        spec = config["comparisons"]
+        if "ensemble" in spec.get("parts", ()):
+            ens = spec["ensemble"]
+            for kind in ("stacks", "averages"):
+                for name, models in ens[kind].items():
+                    need(f"comparisons.ensemble.{kind}.{name}", models, set(STACKABLE_BENCHMARKS) | networks)
+    elif command == "patterns":
+        from utils.data_analysis_04_hrs_chronic_cnn_patterns import pattern_networks
+
+        spec = config["patterns"]
+        available = set(spec["benchmarks"]) | set(pattern_networks(config))
+        need("patterns.comparators", spec["comparators"], available)
+        need("patterns.primary", [spec["primary"]], available)
+        for panel, models in (spec.get("gap_models") or {}).items():
+            need(f"patterns.gap_models.{panel}", models, available)
+    elif command == "stability":
+        need("stability.networks", config["stability"]["networks"], networks)
+    if problems:
+        raise ValueError("; ".join(problems))
+
+
+def eg_observed_reference(config: dict[str, Any]) -> bool:
+    """``attribution.reference``: ``observed`` (D58) or ``any`` (every map before D58)."""
+    reference = config["attribution"].get("reference", "any")
+    if reference not in ("any", "observed"):
+        raise ValueError(f"attribution.reference must be 'any' or 'observed', got {reference!r}")
+    return reference == "observed"
 
 
 def fit_ensemble(data: ChronicDataset, rows: np.ndarray, network: str, hyper: dict[str, Any], config: dict[str, Any],
@@ -716,7 +751,7 @@ def fit_ensemble(data: ChronicDataset, rows: np.ndarray, network: str, hyper: di
     scaler = fit_scaler(data, rows, image_scaling(config, network))
     labels = _labels(data, rows, y_override)
     members, epochs = [], []
-    for k, (fit_rows, stop_rows) in enumerate(ensemble_splits(data, rows, ensemble_size(config), seed)):
+    for k, (fit_rows, stop_rows) in enumerate(ensemble_splits(data, rows, ensemble_size(config), seed, y_override)):
         model, best = _train(data, fit_rows, stop_rows, scaler, network, hyper, config, seed + k * MEMBER_STRIDE, labels)
         members.append(model)
         epochs.append(best)
@@ -774,8 +809,7 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
              maps: MapTotals) -> dict[str, Any]:
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
-    Map names are ``<network>/<kind>/<group>``: kinds ``gradcam`` (CNN only),
-    ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
+    Map names are ``<network>/<kind>/<group>``: kinds ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
     a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means).
     """
     seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
@@ -819,11 +853,9 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         baselines = tensors(data, train, scaler)[0][baseline_rows]
 
         def attributions(m: Ensemble) -> dict[str, np.ndarray]:
-            eg = m.expected_gradients(image[explain], static_t[explain], baselines, att["n_samples"], net_seed + 3)
-            found = {"eg_signed": eg, "eg_abs": np.abs(eg)}
-            if m.convolutional:  # every convolutional network: Grad-CAM needs conv layers
-                found["gradcam"] = m.grad_cam(image[explain], static_t[explain])
-            return found
+            eg = m.expected_gradients(image[explain], static_t[explain], baselines, att["n_samples"], net_seed + 3,
+                                      eg_observed_reference(config))
+            return {"eg_signed": eg, "eg_abs": np.abs(eg)}
 
         found = attributions(model)
         for kind, per_person in found.items():
@@ -832,7 +864,7 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
             maps.add(f"{network}/{kind}/all", per_person, observed)
 
         def compared(found: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-            """Population maps of |attribution| (``population_map``): ``gradcam`` and ``eg``."""
+            """Population map of |EG| (``population_map``), as ``eg``."""
             return {("eg" if k == "eg_signed" else k): population_map(v, observed)[0]
                     for k, v in found.items() if k != "eg_abs"}
 
@@ -882,34 +914,30 @@ def _panel_values(values) -> np.ndarray:
 
 def map_figure(condition_report: dict[str, Any], channel_names: list[str], style: dict[str, Any],
                channel_domains: list[str] | None = None):
-    """Top: CNN Grad-CAM for cases, controls, difference. Bottom: Expected Gradients."""
+    """One row per network in the report: Expected Gradients on P(case), signed, over everyone; and
+    |Expected Gradients|, cases minus controls. Grad-CAM, in reports before D58, is not drawn."""
     from matplotlib.figure import Figure
 
     maps = condition_report["maps"]
     dataset = condition_report["dataset"]
     ages = [50 + 2 * b for b in range(dataset["image_bins"])]
+    networks = [n for n, kinds in maps.items() if "eg_signed" in kinds and "eg_abs" in kinds]
+    if not networks:
+        raise ValueError("no network in the report has Expected Gradients maps")
     panels = []
-    if "cnn" in maps:
-        cnn = maps["cnn"]
+    for network in networks:
         panels += [
-            ("CNN Grad-CAM, cases", cnn["gradcam"]["cases"], style["map_cmap"], False),
-            ("CNN Grad-CAM, controls", cnn["gradcam"]["controls"], style["map_cmap"], False),
-            ("CNN Grad-CAM, cases minus controls", cnn["gradcam"]["difference"], style["diverging_cmap"], True),
-            ("CNN Expected Gradients on P(case), signed", cnn["eg_signed"]["all"], style["diverging_cmap"], True),
-        ]
-    if "rnn" in maps:
-        rnn = maps["rnn"]
-        panels += [
-            ("RNN Expected Gradients on P(case), signed", rnn["eg_signed"]["all"], style["diverging_cmap"], True),
-            ("RNN |Expected Gradients|, cases minus controls", rnn["eg_abs"]["difference"], style["diverging_cmap"], True),
+            (f"{network}: Expected Gradients on P(case), signed", maps[network]["eg_signed"]["all"],
+             style["diverging_cmap"], True),
+            (f"{network}: |Expected Gradients|, cases minus controls", maps[network]["eg_abs"]["difference"],
+             style["diverging_cmap"], True),
         ]
     domains = channel_domains or [n for n in ("upstream", "midstream", "downstream") for _ in range(len(channel_names) // 3)]
     boundaries = [i - 0.5 for i in range(1, len(domains)) if domains[i] != domains[i - 1]]
     width, height = style["figsize"]
-    fig = Figure(figsize=(width, height * max(1.0, len(channel_names) / 12) ** 0.6), dpi=style["dpi"])
-    axes = fig.subplots(2, 3)
-    for ax in axes.ravel()[len(panels):]:
-        ax.set_axis_off()
+    fig = Figure(figsize=(width * 2 / 3, height / 2 * len(networks) * max(1.0, len(channel_names) / 12) ** 0.6),
+                 dpi=style["dpi"])
+    axes = np.atleast_2d(fig.subplots(len(networks), 2))
     for ax, (title, values, cmap, centred) in zip(axes.ravel(), panels):
         values = _panel_values(values)
         limit = np.nanmax(np.abs(values)) if np.isfinite(values).any() else 1.0
@@ -1089,8 +1117,8 @@ def kernel_auc_figure(condition_report: dict[str, Any], style: dict[str, Any], r
 
 
 def kernel_map_figure(condition_report: dict[str, Any], channel_names: list[str], style: dict[str, Any],
-                      channel_domains: list[str], kind: str = "gradcam"):
-    """One small cases-minus-controls map per arm: ``gradcam`` or ``eg_abs`` (|Expected Gradients|)."""
+                      channel_domains: list[str], kind: str = "eg_abs"):
+    """One small cases-minus-controls map per arm: ``eg_abs`` (|Expected Gradients|) or ``eg_signed``."""
     from matplotlib.figure import Figure
 
     maps = condition_report["maps"]
@@ -1116,7 +1144,7 @@ def kernel_map_figure(condition_report: dict[str, Any], channel_names: list[str]
             ax.set_yticklabels(channel_names, fontsize=style["tick_fs"] - 2)
         for boundary in boundaries:
             ax.axhline(boundary, color=style["separator_color"], linewidth=0.8)
-    label = "Grad-CAM" if kind == "gradcam" else "|Expected Gradients|"
+    label = {"eg_abs": "|Expected Gradients|", "eg_signed": "Expected Gradients, signed"}.get(kind, kind)
     fig.suptitle(f"{label}, cases minus controls, per arm (each panel on its own symmetric scale)",
                  fontsize=style["title_fs"])
     fig.tight_layout(rect=(0, 0, 1, 0.97))

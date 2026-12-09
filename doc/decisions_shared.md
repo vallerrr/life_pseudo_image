@@ -1958,3 +1958,53 @@ Fixture runs of both profiles cover every arm, the BCS70 age term reading `bin_a
 **Caveat.** Attention adds a scorer per network, and `age` a vector. Both are tuned on the same grid as the CNN, so
 they are not separately tuned. Attention maps (the softmax weights) are not reported. Grad-CAM through an attention
 head weights each bin's features by the gradient, which now includes the attention weights.
+
+## D58 — Attribution and configuration before the rerun: EG only, observed-cell references, a fair randomisation control
+
+**Date:** 2026-12-09. **Status:** active (built, tested on the fixtures; `make hrs-eg-check` not yet run). **Builds on:**
+D09, D14, D31, D56, D57. **Scope:** `04`, `05` (analysis 02's EG is unchanged unless asked).
+
+**Why.** Before section A's rerun, every part that the rerun's maps and controls rest on was checked against the code:
+* **Grad-CAM does not fit the CNN.** One weight per feature map (`g.mean(dim=(2, 3))`) assumes the head reads every row
+  alike, but the 1×1 collapse weights each row separately; even kernel heights (the spec's 4×5) pad one row more at the
+  bottom, shifting the maps by half a row a layer. It failed randomisation again on 6-year death (similarity 0.94).
+* **EG references came from unobserved baseline cells.** A baseline who never answered a cell gave the scaled fill (0,
+  the cell mean), so on sparse rows `x − x'` shrank toward `x`'s distance from the mean.
+* **The parameter-randomisation control re-drew the prevalence intercept.** In analyses 04/05 it sits in
+  `head[-1].bias` (`nn.Linear`), which `randomised_copy` resets, while analysis 02's baseline is a bare parameter it
+  keeps (D09). On a rare outcome (new depression 9%, dementia 4%) every control P(case) moved toward 0.5.
+* **The label control's ensemble split stratified on the true labels**, not the shuffled ones it trains on.
+* **The HRS profile merge was one level deep**, unlike analysis 05's; a profile setting `training.max_epochs` would
+  have dropped `training.ensemble_folds`.
+* **Model names were hard-coded** (`map_figure` drew `cnn` and `rnn` only; settings name `rnn` in
+  `subgroups.consensus` and `comparisons.ensemble`), so a profile without the RNN failed hours in or dropped a panel.
+
+**Decision.**
+* **Grad-CAM is dropped from the research design.** No run computes it; maps are Expected Gradients only, for every
+  network. Old reports keep theirs; the figures no longer draw it. `map_figure` draws one row per network in the report.
+* **`attribution.reference: observed`** (default from now): each cell's reference is drawn from the baselines who
+  observed that cell, uniformly and separately per cell (`expected_gradients(observed_reference=True)`); a cell no
+  baseline observed keeps the old draw. `n_baselines` 50 → 200, so a row asked of 5% has ~10 observers. `any` is
+  every map before D58. Analyses 02 and 03 are unchanged.
+* **`randomised_classifier`** keeps `head[-1].bias` and re-draws every other weight.
+* **`ensemble_splits(y=...)`**: the label control's members stratify on the shuffled labels.
+* **HRS `load_config` merges recursively** (`_merge`), replacing named collections whole (`networks`, `benchmarks`,
+  `extra_networks`, `strata`, `events`, `stacks`, `averages`, `gap_models`). All 27 profiles load exactly as before.
+* **`check_model_names`** runs at the start of `stability`, `subgroups`, `patterns` and `comparisons` (both cohorts),
+  before data are read. A `patterns.extra_networks` entry the run already fits is fitted once; one with another spec
+  is refused.
+* **`eg_check` profile** (`make hrs-eg-check`): 6-year death, records GRU, attention CNN (D57) and RNN, the parameter
+  control every fold and the label control in every fold, benchmarks off.
+
+**Reading `eg_check`.** D14 showed a model right by construction keeps label-shuffled similarity 0.96–1.00 while its
+shuffled fit holds ~11% of its attribution mass, so similarity alone fails correct models. The pass rule is an A0
+decision, fixed before the report is read. Proposed: a control passes when its **mass ratio** is below 0.2 in every
+fold; similarity is reported, not used to pass or fail.
+
+**Not changed (recorded, 2026-12-09).** Benchmarks stay frozen (2026-12-01): LightGBM's inner score read on its own
+early-stopping fold (symmetric with the networks' tuning since D56) and the linear benchmarks' imputer/scaler fitted
+outside their inner CV (it never reaches the outer test fold).
+
+**Check.** `tests/test_ensemble.py` (the bias kept, shuffled-label splits — 0 of 20 seeds without a shuffled case in a
+stop part, against 11+ before; references from observed cells only), `tests/test_design_checks.py` (the merge, the bmi
+profile's events, the name check, the extra-network guard, an EG-only figure), the `eg_check` fixture run.

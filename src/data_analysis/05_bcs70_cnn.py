@@ -42,7 +42,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import yaml  # noqa: E402
 
-from utils.data_analysis_04_hrs_chronic_cnn import (MapTotals, average_image_section, household_folds,  # noqa: E402
+from utils.data_analysis_04_hrs_chronic_cnn import (MapTotals, average_image_section, check_model_names, household_folds,  # noqa: E402
                                                     members_mean, run_fold, seed_for)
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
 from utils.shared_bcs70_tasks import TASKS, build_task_dataset  # noqa: E402
@@ -208,6 +208,7 @@ def run(args, config: dict[str, Any]) -> None:
 
 def comparisons(args, config: dict[str, Any]) -> None:
     """Time order, inputs, stacking and the childhood-timing tests against the original fits, on the run's folds (D51)."""
+    check_model_names(config, "comparisons")
     from utils.data_analysis_05_bcs70_cnn_comparisons import bcs70_comparisons_fold, bcs70_summarise
 
     tasks = args.tasks or config["comparisons"]["tasks"]
@@ -227,8 +228,8 @@ def comparisons(args, config: dict[str, Any]) -> None:
                 fold_start = time.perf_counter()
                 found = bcs70_comparisons_fold(data, fold, train, test, config)
                 per_fold.append(found)
-                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items()
-                                 if k.split("/")[1] in ("cnn", "rnn", "flat", "records", "saturated"))
+                shown = {*config["networks"], "flat", "records", "saturated"}  # the networks, the format arms, the LRT model
+                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items() if k.split("/")[1] in shown)
                 print(f"{name} comparisons fold {fold}: {aucs}; {time.perf_counter() - fold_start:.0f} s", flush=True)
             summary = bcs70_summarise(per_fold, config)
             if "lifecourse" in summary:
@@ -242,6 +243,7 @@ def comparisons(args, config: dict[str, Any]) -> None:
 
 def patterns(args, config: dict[str, Any]) -> None:
     """Accumulation of childhood risk factors and events by age against each model's out-of-fold predictions (D55)."""
+    check_model_names(config, "patterns")
     from utils.data_analysis_04_hrs_chronic_cnn_patterns import patterns_fold, summarise
 
     tasks = args.tasks or config["patterns"]["tasks"]

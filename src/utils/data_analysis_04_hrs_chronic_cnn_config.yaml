@@ -234,8 +234,12 @@ training:
 
 attribution:
   n_explain: 2000             # test-fold people explained per fold
-  n_baselines: 50             # training-set baselines for Expected Gradients
+  # D58: training-set baselines for Expected Gradients. With `reference: observed` each cell's
+  # reference is drawn from the baselines who observed that cell, so a sparse cell needs a
+  # larger pool than the 50 of every run before D58 (a row asked of 5% has ~10 observers in 200).
+  n_baselines: 200
   n_samples: 32               # path samples per explained person
+  reference: observed         # observed (D58) | any: the imputed value where a baseline never observed the cell
 
 sanity:
   param_random: true          # every fold
@@ -359,6 +363,21 @@ profiles:
       cnn_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, age: true}}
       cnn_masked_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean, age: true}}
       cnn_attention: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention}}
+      cnn_attention_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention, age: true}}
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+  # D58: do the EG maps pass the randomisation checks now (observed-cell references, the
+  # prevalence intercept kept in the re-drawn control, Grad-CAM gone)? One outcome, the
+  # candidate main network (records GRU), the map CNN (attention + age, D57) and the RNN of
+  # every earlier run; the label control in every fold, so the check has five values, not one.
+  # Benchmarks off. Read: each control's similarity and mass ratio, against A0's pass rule.
+  eg_check:
+    conditions: [death]
+    run_benchmarks: false
+    sanity: {param_random: true, label_random_folds: [0, 1, 2, 3, 4]}
+    networks:
+      rnn: *rnn_default
       cnn_attention_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention, age: true}}
       records:
         architecture: {type: records, layers: 1, bidirectional: true}

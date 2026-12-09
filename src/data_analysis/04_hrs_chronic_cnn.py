@@ -60,6 +60,7 @@ import yaml  # noqa: E402
 
 from utils.data_analysis_04_hrs_chronic_cnn import (  # noqa: E402
     MapTotals,
+    check_model_names,
     average_image_figure,
     average_image_section,
     household_folds,
@@ -79,7 +80,22 @@ from utils.shared_secure_report import SecureReport, guarded  # noqa: E402
 from utils.shared_style import load_style, savedir  # noqa: E402
 
 NOTEBOOK = "04_hrs_chronic_cnn"
-REPLACED_BY_PROFILE = ("networks", "benchmarks")
+# Named collections a profile replaces whole, at any depth: an arm, model or event set that
+# merged would silently keep members the profile did not ask for (as analysis 05's `REPLACED`).
+REPLACED_BY_PROFILE = ("networks", "benchmarks", "extra_networks", "strata", "events", "stacks", "averages",
+                       "gap_models")
+
+
+def _merge(base: dict[str, Any], over: dict[str, Any] | None) -> dict[str, Any]:
+    """``base`` with ``over`` merged in, recursively: a nested setting a profile leaves out keeps its
+    default, except under ``REPLACED_BY_PROFILE``, which a profile replaces whole."""
+    out = copy.deepcopy(base)
+    for key, value in (over or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict) and key not in REPLACED_BY_PROFILE:
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
 
 
 def load_config(profile: str) -> dict[str, Any]:
@@ -87,12 +103,7 @@ def load_config(profile: str) -> dict[str, Any]:
     profiles = raw.pop("profiles")
     if profile not in profiles:
         raise ValueError(f"profile must be one of {sorted(profiles)}, got {profile!r}")
-    config = copy.deepcopy(raw)
-    for key, value in (profiles[profile] or {}).items():
-        # A profile's `networks` and `benchmarks` replace the defaults: an arm list that
-        # merged would silently keep networks the profile did not ask for.
-        merge = isinstance(value, dict) and key not in REPLACED_BY_PROFILE and isinstance(config.get(key), dict)
-        config[key] = {**config[key], **value} if merge else value
+    config = _merge(raw, profiles[profile])
     config["profile"] = profile
     return config
 
@@ -271,6 +282,7 @@ def run(args, config: dict[str, Any]) -> None:
 
 def stability(args, config: dict[str, Any]) -> None:
     """Map stability and faithfulness (D31): seeds, folds, row order, other models."""
+    check_model_names(config, "stability")
     from utils.data_analysis_04_hrs_chronic_cnn_stability import stability_fold, summarise
 
     conditions = args.conditions or config["conditions"]
@@ -341,6 +353,7 @@ def learning_curve(args, config: dict[str, Any]) -> None:
 
 def subgroups(args, config: dict[str, Any]) -> None:
     """Who is predictable, and subgroups where the networks differ from LightGBM (D34)."""
+    check_model_names(config, "subgroups")
     from utils.data_analysis_04_hrs_chronic_cnn_subgroups import fold_predictions, summarise
 
     conditions = args.conditions or config["conditions"]
@@ -369,6 +382,7 @@ def subgroups(args, config: dict[str, Any]) -> None:
 
 def patterns(args, config: dict[str, Any]) -> None:
     """Accumulation of risk factors and events by age window against each model's out-of-fold predictions (D55)."""
+    check_model_names(config, "patterns")
     from utils.data_analysis_04_hrs_chronic_cnn_patterns import patterns_fold, summarise
 
     conditions = args.conditions or config["conditions"]
@@ -424,6 +438,7 @@ def pathways(args, config: dict[str, Any]) -> None:
 
 def comparisons(args, config: dict[str, Any]) -> None:
     """Time order, inputs, stacking and rows' trajectories against the original fits, on the run's folds (D38-D42)."""
+    check_model_names(config, "comparisons")
     from utils.data_analysis_04_hrs_chronic_cnn_comparisons import comparisons_fold, population, restrict, summarise
 
     conditions = args.conditions or config["conditions"]
@@ -450,7 +465,8 @@ def comparisons(args, config: dict[str, Any]) -> None:
                 fold_start = time.perf_counter()
                 found = comparisons_fold(data, fold, train, test, config)
                 per_fold.append(found)
-                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items() if k.split("/")[1] in ("cnn", "rnn", "flat", "records", "all"))
+                shown = {*config["networks"], "all"}  # each arm's networks and the full stack, whatever they are named
+                aucs = ", ".join(f"{k} {v['auc']:.3f}" for k, v in found["metrics"].items() if k.split("/")[1] in shown)
                 print(f"{condition} comparisons fold {fold}: {aucs}; {time.perf_counter() - fold_start:.0f} s", flush=True)
             report.add(f"{section}/summary", summarise(per_fold, config))
             report.add(f"{section}/folds", [{k: f[k] for k in ("metrics", "hyperparameters", "seconds", "stack_weights")
@@ -563,7 +579,7 @@ def figures(args) -> None:
     profile = body.get("config", {}).get("profile")
     if profile in ("kernels", "scaling", "pooling"):  # D30 kernels, D33 scaling, D57 pooling: a bar and a map per arm
         meta = body["meta"]
-        kinds = ("gradcam", "eg_abs") if profile in ("kernels", "pooling") else ("eg_abs",)  # the RNN has no Grad-CAM
+        kinds = ("eg_abs",)  # Grad-CAM dropped (D58)
         for condition, section in body["conditions"].items():
             stem = f"{profile}_{condition}_bin{section['dataset']['status_bin']}_{stamp}"
             references = {name: float(value) for name, value in (args.reference or [])}

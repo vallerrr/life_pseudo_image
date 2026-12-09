@@ -25,6 +25,14 @@ Benchmarks stay as they are (decided 2026-12-01).
       section A recipe under fresh outer seeds or held-out tasks. Or (b) no read-fold run at
       all; D56 goes straight into the frozen recipe. Decide before any D56 report is read.
 
+- [ ] **[run] `make hrs-eg-check` (D58, built 2026-12-09).** 6-year death: records GRU, attention CNN,
+      RNN; both randomisation controls in every fold. Read against the pass rule below, fixed first.
+- [ ] **[owner] Map pass rule (D58).** Proposed: a control passes when its EG mass ratio is below 0.2 in
+      every fold; similarity reported only (D14: a correct model keeps similarity 0.96–1.00). Decide
+      before the `eg_check` report is read. If the maps fail, the rerun skips EG (5× the compute).
+- [ ] **[owner] Shared-layer audit findings (2026-12-09).** Decide which to fix before the lockbox: complementary
+      suppression in report counts; HRS deaths with a death wave but no `RADAGE_M` left unknown;
+      BCS70 measured hypertension ignores treatment; the age-0 class is both a static and an image cell.
 - [ ] **[owner]** Write the tuning decision: the search space, the trial budget, the lockbox and what counts
       as a win, e.g. "network minus best benchmark > 0 with the fold-paired 95% interval
       above zero on the lockbox, on at least k of 13 tasks". Fixed before any result is read.
