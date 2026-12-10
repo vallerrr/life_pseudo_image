@@ -133,6 +133,20 @@ profiles:
       records:
         architecture: {type: records, layers: 1, bidirectional: true}
         grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+  # The main run (all eight tasks, every benchmark) with D56's K-fold ensembles, so the networks train on
+  # every training household, D58/D59's attribution and seeds, and D53's records GRU beside the CNN and RNN.
+  # `make bcs70-records`; about 1.5x a run's network time.
+  records:
+    networks:
+      cnn:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false}
+        grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      rnn:
+        architecture: {layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        grid: {hidden: [32, 64], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
   # D55: life patterns and predictability on degree by 34 (the `patterns` block above). `patterns` command.
   patterns: {}
   # The fixture: two tasks, two folds, tiny networks. `--data-root tests/fixtures/bcs70_fixture`.

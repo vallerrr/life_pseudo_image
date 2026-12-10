@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check bcs70-records
 
 PYTHON ?= python
 
@@ -67,6 +67,10 @@ bcs70-format:
 ## D57: analysis 04's pooling arms on BCS70's comparison tasks.
 bcs70-pooling:
 	$(PYTHON) src/data_analysis/05_bcs70_cnn.py run --profile pooling
+
+## All eight tasks with D56 ensembles and the records GRU beside the CNN and RNN
+bcs70-records:
+	$(PYTHON) src/data_analysis/05_bcs70_cnn.py run --profile records
 
 ## D55: life patterns and predictability, degree by 34 (~20 min). Draw: 05_bcs70_cnn.py figures --report <the report>
 bcs70-patterns:
