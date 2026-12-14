@@ -2156,5 +2156,11 @@ against each and reported for each. **Data on the cluster** sit in `pseudo_image
 repository's folder (`<parent>/pseudo_image_data/` next to `<parent>/<repo>/`); the BMRC setup follows the user's
 `aleatoric_luck` project.
 
-**Effect.** Nothing has been built. The A0 diagnostic question is closed: D56 was met on read folds (option a), and
+**Effect.** Built 2026-12-14 (steps 1–5; the conductor and the BMRC runs are next): the data fixes; CPU determinism
+and fixed threads (`shared_runtime`; the elastic net's saga solver is now seeded, it drew from numpy's global state);
+the design (`shared_design`); the `rerun` profiles of 04 and 05 (every benchmark plus `lightgbm_static` and
+`lightgbm_mask`; `rnn`, `cnn` with attention, `records`; the TPE search with AdamW); and `06_rerun.py` (`prepare`,
+`cell`, `status`, `finalize`, `verdict`), whose statistics are in `shared_rerun`. A cell recomputed in a fresh process
+gives bit-identical predictions and maps. Not built: blanking the BCS70 age-0 class cell (above), which would change
+D51's life course and D55's patterns (asked 2026-12-14). The A0 diagnostic question is closed: D56 was met on read folds (option a), and
 the recipe is now frozen for development folds and the lockbox.

@@ -81,5 +81,5 @@ def test_the_lockbox_opens_only_on_the_frozen_recipe() -> None:
 
 
 def test_the_design_reads_its_config_block() -> None:
-    design = Design.from_config({"outer_folds": 5, "design": {"lockbox_share": 0.15, "repeats": 10, "tag": "d60"}})
+    design = Design.from_config({"outer_folds": 5, "rerun_design": {"lockbox_share": 0.15, "repeats": 10, "tag": "d60"}})
     assert (design.repeats, design.outer_folds, design.lockbox_seeds, design.tag) == (10, 5, 10, "d60")

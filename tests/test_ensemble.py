@@ -230,7 +230,7 @@ def test_a_seed_refit_can_keep_the_held_out_households(monkeypatch) -> None:
     rows = np.arange(data.n)
     seen = []
 
-    def fake(train, val, network, architecture, hyper, training, seed, device):
+    def fake(train, val, network, architecture, hyper, training, seed, device, fill=None):
         seen.append((train[0], val[0], seed))
         return _Constant(), 1, 0.0
 

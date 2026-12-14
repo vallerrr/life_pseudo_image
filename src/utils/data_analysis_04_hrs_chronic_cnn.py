@@ -239,27 +239,58 @@ class RecurrentClassifier(nn.Module):
     no kernel can straddle two streams. Missingness enters as inputs, as in GRU-D's
     simplest form, without its learnt decay. Bidirectional by default: every bin
     precedes the status interview, as for the uncausal CNN.
+
+    D60's search adds two choices (defaults: every run before it). ``pooling``: ``final``, the last
+    state of each direction; ``attention``, a learnt softmax over the observed bins' outputs.
+    ``statics``: ``head``, the statics join after the GRU; ``steps``, they are also in every bin's input.
     """
 
     def __init__(
         self, n_channels: int, n_static: int, hidden: int, layers: int, dropout: float, bidirectional: bool = True,
+        pooling: str = "final", statics: str = "head",
     ) -> None:
         super().__init__()
-        self.bidirectional = bidirectional
+        _check_sequence_options(pooling, statics)
+        self.bidirectional, self.pooling, self.statics = bidirectional, pooling, statics
         self.gru = nn.GRU(
-            3 * n_channels, hidden, num_layers=layers, batch_first=True,
+            3 * n_channels + (n_static if statics == "steps" else 0), hidden, num_layers=layers, batch_first=True,
             dropout=dropout if layers > 1 else 0.0, bidirectional=bidirectional,
         )
         out = hidden * (2 if bidirectional else 1)
         self.head = nn.Sequential(
             nn.Linear(out + n_static, hidden), nn.ReLU(), nn.Dropout(dropout), nn.Linear(hidden, 1)
         )
+        self.score = nn.Linear(out, 1) if pooling == "attention" else None  # last, so the layers above keep their draws
 
     def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
         B, planes, C, K = image.shape
-        _, last = self.gru(image.permute(0, 3, 1, 2).reshape(B, K, planes * C))
-        summary = torch.cat([last[-2], last[-1]], dim=1) if self.bidirectional else last[-1]
+        steps = image.permute(0, 3, 1, 2).reshape(B, K, planes * C)
+        if self.statics == "steps":
+            steps = torch.cat([steps, static[:, None, :].expand(B, K, static.shape[1])], dim=2)
+        out, last = self.gru(steps)
+        if self.score is None:
+            summary = torch.cat([last[-2], last[-1]], dim=1) if self.bidirectional else last[-1]
+        else:
+            summary = _attend(self.score, out, bins_seen(image))
         return self.head(torch.cat([summary, static], dim=1)).squeeze(1)
+
+
+SEQUENCE_POOLINGS = ("final", "attention")
+STATIC_PLACES = ("head", "steps")
+
+
+def _check_sequence_options(pooling: str, statics: str) -> None:
+    if pooling not in SEQUENCE_POOLINGS:
+        raise ValueError(f"a GRU's pooling must be one of {SEQUENCE_POOLINGS}, got {pooling!r}")
+    if statics not in STATIC_PLACES:
+        raise ValueError(f"statics must be one of {STATIC_PLACES}, got {statics!r}")
+
+
+def _attend(score: nn.Linear, out: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
+    """Softmax-weighted sum of ``out`` (B, K, H) over the steps ``valid`` (B, K) marks; all steps if none is."""
+    valid = torch.where(valid.any(dim=1, keepdim=True), valid, torch.ones_like(valid))
+    weights = torch.softmax(score(out).squeeze(2).masked_fill(~valid, float("-inf")), dim=1)
+    return (out * weights[:, :, None]).sum(dim=1)
 
 
 # --- the same information in other formats (D53) ------------------------------------------
@@ -299,38 +330,52 @@ class RecordsClassifier(nn.Module):
     skipped, after the last interview) are not steps, so neither the mask of whole bins nor
     Delta is given: the time stamps carry when. People with no record get one empty step.
     Bidirectional as two GRUs, each read at the person's last record, so padding never
-    enters a state (packed sequences are avoided for the Apple GPU).
+    enters a state (packed sequences are avoided for the Apple GPU). ``pooling`` and ``statics`` as
+    :class:`RecurrentClassifier`'s (D60); attention runs over each direction's records.
     """
 
     def __init__(self, n_channels: int, n_static: int, hidden: int, layers: int, dropout: float,
-                 bidirectional: bool, times) -> None:
+                 bidirectional: bool, times, pooling: str = "final", statics: str = "head") -> None:
         super().__init__()
+        _check_sequence_options(pooling, statics)
+        self.statics = statics
         t = torch.as_tensor(np.asarray(times, dtype=np.float64), dtype=torch.float32)
         self.register_buffer("times", (t - t.min()) / (t.max() - t.min()).clamp_min(1.0))
-        n_in = 2 * n_channels + 2
+        n_in = 2 * n_channels + 2 + (n_static if statics == "steps" else 0)
         kwargs = dict(num_layers=layers, batch_first=True, dropout=dropout if layers > 1 else 0.0)
         self.forward_gru = nn.GRU(n_in, hidden, **kwargs)
         self.backward_gru = nn.GRU(n_in, hidden, **kwargs) if bidirectional else None
         self.head = _head(hidden * (2 if bidirectional else 1) + n_static, hidden, dropout)
+        self.scores = (nn.ModuleList(nn.Linear(hidden, 1) for _ in range(2 if bidirectional else 1))
+                       if pooling == "attention" else None)  # last, so the layers above keep their draws
 
-    def _read(self, gru: nn.GRU, steps: torch.Tensor, seen: torch.Tensor, reverse: bool) -> torch.Tensor:
+    def _read(self, gru: nn.GRU, steps: torch.Tensor, seen: torch.Tensor, reverse: bool,
+              score: nn.Linear | None = None, static: torch.Tensor | None = None) -> torch.Tensor:
         B, K, D = steps.shape
         rank = torch.arange(K, device=steps.device)
         order = ((~seen).long() * K + (K - 1 - rank if reverse else rank)).argsort(dim=1)  # observed first, in order
         x = steps.gather(1, order[:, :, None].expand(B, K, D))
         t = self.times[order]
         gap = (t - torch.cat([t[:, :1], t[:, :-1]], dim=1)).abs()
-        out, _ = gru(torch.cat([x, t[:, :, None], gap[:, :, None]], dim=2))
-        last = (seen.sum(dim=1).clamp_min(1) - 1)[:, None, None].expand(B, 1, out.shape[2])
+        inputs = [x, t[:, :, None], gap[:, :, None]]
+        if static is not None:
+            inputs.append(static[:, None, :].expand(B, K, static.shape[1]))
+        out, _ = gru(torch.cat(inputs, dim=2))
+        n_records = seen.sum(dim=1).clamp_min(1)
+        if score is not None:
+            return _attend(score, out, rank[None, :] < n_records[:, None])
+        last = (n_records - 1)[:, None, None].expand(B, 1, out.shape[2])
         return out.gather(1, last).squeeze(1)
 
     def forward(self, image: torch.Tensor, static: torch.Tensor) -> torch.Tensor:
         values, mask = image[:, 0], image[:, 1]  # (B, C, K)
         seen = mask.amax(dim=1) > 0  # (B, K): any row observed in the bin
         steps = torch.cat([values, mask], dim=1).permute(0, 2, 1)  # (B, K, 2C)
-        summary = [self._read(self.forward_gru, steps, seen, reverse=False)]
+        at_steps = static if self.statics == "steps" else None
+        scores = list(self.scores) if self.scores is not None else [None, None]
+        summary = [self._read(self.forward_gru, steps, seen, False, scores[0], at_steps)]
         if self.backward_gru is not None:
-            summary.append(self._read(self.backward_gru, steps, seen, reverse=True))
+            summary.append(self._read(self.backward_gru, steps, seen, True, scores[1], at_steps))
         return self.head(torch.cat([*summary, static], dim=1)).squeeze(1)
 
 
@@ -439,6 +484,8 @@ def build_network(
     network: str, architecture: dict[str, Any], n_channels: int, n_bins: int, hyper: dict[str, Any], n_static: int = 2
 ) -> nn.Module:
     kind = architecture.get("type", network)  # a profile may name arms freely and give their type
+    # D60: a searched value of an architectural choice (GRU layers, pooling, where statics enter) wins.
+    architecture = {**architecture, **{k: hyper[k] for k in ARCHITECTURE_HYPER if k in hyper}}
     if kind == "flat":
         return FlatClassifier(n_channels, n_bins, n_static, hyper["hidden"], architecture.get("layers", 2),
                               hyper["dropout"], architecture.get("planes", (0, 1)))
@@ -447,10 +494,12 @@ def build_network(
         if len(times) != n_bins:
             raise ValueError(f"records: {len(times)} bin times for {n_bins} bins")
         return RecordsClassifier(n_channels, n_static, hyper["hidden"], architecture.get("layers", 1), hyper["dropout"],
-                                 architecture.get("bidirectional", True), times)
+                                 architecture.get("bidirectional", True), times, architecture.get("pooling", "final"),
+                                 architecture.get("statics", "head"))
     if kind == "rnn":
         return RecurrentClassifier(
-            n_channels, n_static, hyper["hidden"], architecture["layers"], hyper["dropout"], architecture["bidirectional"]
+            n_channels, n_static, hyper["hidden"], architecture["layers"], hyper["dropout"], architecture["bidirectional"],
+            architecture.get("pooling", "final"), architecture.get("statics", "head"),
         )
     if kind == "kernel_cnn":
         model = KernelNet(n_channels, n_bins, n_static, hyper["width"], architecture["stages"], architecture["hidden"],
@@ -471,6 +520,9 @@ def build_network(
     if reach < n_bins:
         raise ValueError(f"receptive field reaches {reach} bins, the image has {n_bins} (D13)")
     return model
+
+
+ARCHITECTURE_HYPER = ("layers", "pooling", "statics")  # architecture keys a search may set (D60)
 
 
 def build_classifier(architecture: dict[str, Any], n_channels: int, n_bins: int, hyper: dict[str, Any]) -> PseudoImageClassifier:
@@ -499,11 +551,36 @@ def make_optimiser(model: nn.Module, hyper: dict[str, Any], training: dict[str, 
                               {"params": keep, "weight_decay": 0.0}], lr=hyper["lr"])
 
 
+SCHEDULES = ("constant", "cosine")
+
+
+def mask_cells(image: torch.Tensor, share: float, generator: torch.Generator, fill: torch.Tensor) -> torch.Tensor:
+    """D60's random cell masking, a training-only augmentation: each observed cell is dropped with probability
+    ``share`` -- its value set to the fill (the training mean on the scaled axis), its mask to 0 -- and Delta is
+    recounted, so the image is one the person could have had with fewer answers."""
+    values, mask = image[:, 0], image[:, 1]
+    drop = (torch.rand(mask.shape, generator=generator) < share).to(mask.device) & (mask > 0.5)
+    mask = mask.masked_fill(drop, 0.0)
+    values = torch.where(drop, fill.to(values.device).expand_as(values), values)
+    K = mask.shape[2]
+    elapsed = torch.zeros(mask.shape[:2], device=mask.device)
+    delta = []
+    for t in range(K):  # as shared_hrs_ingest._delta, scaled by K as ``tensors`` scales it
+        elapsed = torch.where(mask[:, :, t] > 0.5, torch.zeros_like(elapsed), elapsed + 1)
+        delta.append(elapsed)
+    return torch.stack([values, mask, torch.stack(delta, dim=2) / K], dim=1)
+
+
 def fit_classifier(
     train: tuple[torch.Tensor, ...], val: tuple[torch.Tensor, ...], network: str, architecture: dict[str, Any],
-    hyper: dict[str, Any], training: dict[str, Any], seed: int, device: torch.device,
+    hyper: dict[str, Any], training: dict[str, Any], seed: int, device: torch.device, fill: torch.Tensor | None = None,
 ) -> tuple[nn.Module, int, float]:
-    """Adam (or AdamW, :func:`make_optimiser`) on binary cross-entropy, early stopping on ``val``; best-on-``val`` weights."""
+    """Adam (or AdamW, :func:`make_optimiser`) on binary cross-entropy, early stopping on ``val``; best-on-``val`` weights.
+
+    ``batch_size``, ``schedule`` (constant or cosine over ``max_epochs``) and ``cell_mask`` (:func:`mask_cells`) come
+    from ``hyper`` when a search sets them (D60), else from ``training``; their defaults are every earlier run's.
+    ``fill`` (C, K): an unobserved cell's scaled value, for masking (default 0, the cell_z fill).
+    """
     torch.manual_seed(seed)
     train = tuple(t.to(device) for t in train)
     val = tuple(t.to(device) for t in val)
@@ -513,14 +590,26 @@ def fit_classifier(
         prevalence = y.mean().clamp(1e-4, 1 - 1e-4)
         model.head[-1].bias.fill_(float(torch.log(prevalence / (1 - prevalence))))
     optimiser = make_optimiser(model, hyper, training)
+    batch_size = int(hyper.get("batch_size", training["batch_size"]))
+    schedule = hyper.get("schedule", training.get("schedule", "constant"))
+    if schedule not in SCHEDULES:
+        raise ValueError(f"schedule must be one of {SCHEDULES}, got {schedule!r}")
+    scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(optimiser, T_max=training["max_epochs"])
+                 if schedule == "cosine" else None)
+    share = float(hyper.get("cell_mask", training.get("cell_mask", 0.0)))
+    fill = torch.zeros(image.shape[2:]) if fill is None else fill
+    masking = torch.Generator().manual_seed(seed + 1)  # its own stream: the batch order is the unmasked run's
     generator = torch.Generator().manual_seed(seed)
     best, best_state, best_epoch, stale = float("inf"), None, 0, 0
     for epoch in range(1, training["max_epochs"] + 1):
         model.train()
-        for batch in torch.randperm(image.shape[0], generator=generator).to(device).split(training["batch_size"]):
+        for batch in torch.randperm(image.shape[0], generator=generator).to(device).split(batch_size):
             optimiser.zero_grad()
-            F.binary_cross_entropy_with_logits(model(image[batch], static[batch]), y[batch]).backward()
+            inputs = mask_cells(image[batch], share, masking, fill) if share > 0 else image[batch]
+            F.binary_cross_entropy_with_logits(model(inputs, static[batch]), y[batch]).backward()
             optimiser.step()
+        if scheduler is not None:
+            scheduler.step()
         model.eval()
         with torch.no_grad():
             loss = float(F.binary_cross_entropy_with_logits(model(val[0], val[1]), val[2]))
@@ -541,19 +630,67 @@ def predict(model: nn.Module, image: torch.Tensor, static: torch.Tensor) -> np.n
 
 
 # --- metrics --------------------------------------------------------------------------
-def classification_metrics(y: np.ndarray, p: np.ndarray, groups: int = 10) -> dict[str, float]:
+def _calibration(y: np.ndarray, p: np.ndarray) -> tuple[float, float]:
+    """(calibration-in-the-large, calibration slope) of ``p`` against ``y`` on the logit scale.
+
+    The intercept is the shift ``a`` that makes ``mean(sigmoid(a + logit p))`` equal the observed rate (0 when the
+    mean risk is right); the slope is ``b`` in the logistic fit ``y ~ c + b logit p`` (1 when the spread is right,
+    under 1 when risks are too extreme). Newton steps on one and two parameters; NaN if they do not settle.
+    """
+    from scipy.special import expit
+
+    z = np.log(p) - np.log1p(-p)
+    a = 0.0
+    for _ in range(100):
+        q = expit(a + z)
+        step = (q.mean() - y.mean()) / max((q * (1 - q)).mean(), 1e-12)
+        a -= step
+        if abs(step) < 1e-10:
+            break
+    else:
+        a = float("nan")
+    beta = np.array([0.0, 1.0])
+    design = np.column_stack([np.ones_like(z), z])
+    for _ in range(100):
+        q = expit(design @ beta)
+        hessian = design.T @ (design * (q * (1 - q))[:, None])
+        try:
+            step = np.linalg.solve(hessian, design.T @ (y - q))
+        except np.linalg.LinAlgError:
+            return float(a), float("nan")
+        beta += step
+        if np.abs(step).max() < 1e-10:
+            return float(a), float(beta[1])
+    return float(a), float("nan")
+
+
+def classification_metrics(y: np.ndarray, p: np.ndarray, groups: int = 10,
+                           flag_share: float | None = None) -> dict[str, float]:
+    """Discrimination, accuracy and calibration of ``p``. With ``flag_share`` (D60: the training fold's
+    prevalence), also F1 / precision / recall of flagging the top ``flag_share`` of predicted risk, as D55."""
     p = np.clip(p, 1e-6, 1 - 1e-6)
     edges = np.quantile(p, np.linspace(0, 1, groups + 1))
     group = np.clip(np.searchsorted(edges, p, side="right") - 1, 0, groups - 1)
     gaps = [(abs(p[group == g].mean() - y[group == g].mean()), (group == g).sum()) for g in range(groups) if (group == g).any()]
-    return {
+    intercept, slope = _calibration(y.astype(float), p)
+    out = {
         "auc": float(roc_auc_score(y, p)),
         "average_precision": float(average_precision_score(y, p)),
         "brier": float(brier_score_loss(y, p)),
         "log_loss": float(log_loss(y, p)),
         "ici_decile": float(np.average([g for g, _ in gaps], weights=[w for _, w in gaps])),
+        "calibration_intercept": intercept,
+        "calibration_slope": slope,
         "prevalence": float(y.mean()),
     }
+    if flag_share is not None:
+        flag = p >= np.quantile(p, 1 - flag_share)
+        hits = int((flag & (y == 1)).sum())
+        precision = hits / max(int(flag.sum()), 1)
+        recall = hits / max(int((y == 1).sum()), 1)
+        out.update({"f1_flag": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
+                    "precision_flag": precision, "recall_flag": recall, "flag_share": float(flag_share)})
+    return out
 
 
 # --- one outer fold -------------------------------------------------------------------
@@ -597,8 +734,9 @@ def _train(data: ChronicDataset, fit_rows: np.ndarray, stop_rows: np.ndarray, sc
     if reads_age and data.bin_ages is not None:  # BCS70: the sweeps' ages
         architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
     configure_torch(config)  # D60: the run's thread count, deterministic kernels
+    fill = torch.from_numpy(np.nan_to_num(np.broadcast_to(scaler.image.fill, data.X.shape[1:])).astype(np.float32))
     model, epochs, _ = fit_classifier(
-        train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]),
+        train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]), fill,
     )
     return model, epochs
 
@@ -796,35 +934,73 @@ def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str,
     tuning does (D56). With ``ensemble_folds: 1`` the fit part is split again for early stopping,
     as in every run before D56.
     """
+    if "space" in config["networks"][network]:
+        return search(data, rows, network, config, seed)
     grid = _grid(config["networks"][network]["grid"])
     if len(grid) == 1:
         return grid[0], []
     inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed)
-    legacy = ensemble_size(config) == 1
-    scores = []
-    for g, hyper in enumerate(grid):
-        losses = []
-        for k, (fit_idx, val_idx) in enumerate(inner):
-            fit_seed = seed + 7919 * (g + 1) + k
-            if legacy:
-                model, scaler, _ = _fit_network(data, rows[fit_idx], network, hyper, config, fit_seed)
-            else:
-                scaler = fit_scaler(data, rows[fit_idx], image_scaling(config, network))
-                model, _ = _train(data, rows[fit_idx], rows[val_idx], scaler, network, hyper, config, fit_seed)
-            val_t = tensors(data, rows[val_idx], scaler)
-            losses.append(log_loss(val_t[2].numpy(), np.clip(predict(model, *val_t[:2]), 1e-6, 1 - 1e-6), labels=[0, 1]))
-        scores.append({**hyper, "inner_log_loss": float(np.mean(losses))})
+    scores = [{**hyper, "inner_log_loss": _inner_loss(data, rows, inner, network, hyper, config, seed + 7919 * (g + 1))}
+              for g, hyper in enumerate(grid)]
     best = min(range(len(grid)), key=lambda g: scores[g]["inner_log_loss"])
     return grid[best], scores
 
 
+def _inner_loss(data: ChronicDataset, rows: np.ndarray, inner: list, network: str, hyper: dict[str, Any],
+                config: dict[str, Any], seed: int) -> float:
+    """Mean validation log loss of ``hyper`` over the inner folds; fold ``k`` fits with seed ``seed + k``."""
+    legacy = ensemble_size(config) == 1
+    losses = []
+    for k, (fit_idx, val_idx) in enumerate(inner):
+        if legacy:
+            model, scaler, _ = _fit_network(data, rows[fit_idx], network, hyper, config, seed + k)
+        else:
+            scaler = fit_scaler(data, rows[fit_idx], image_scaling(config, network))
+            model, _ = _train(data, rows[fit_idx], rows[val_idx], scaler, network, hyper, config, seed + k)
+        val_t = tensors(data, rows[val_idx], scaler)
+        losses.append(log_loss(val_t[2].numpy(), np.clip(predict(model, *val_t[:2]), 1e-6, 1 - 1e-6), labels=[0, 1]))
+    return float(np.mean(losses))
+
+
+def _suggest(trial, name: str, spec: Any) -> Any:
+    """A list is a categorical choice; ``{low, high, log, int}`` a range."""
+    if isinstance(spec, list):
+        return trial.suggest_categorical(name, spec)
+    if spec.get("int"):
+        return trial.suggest_int(name, int(spec["low"]), int(spec["high"]), log=bool(spec.get("log", False)))
+    return trial.suggest_float(name, float(spec["low"]), float(spec["high"]), log=bool(spec.get("log", False)))
+
+
+def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int) -> tuple[dict[str, Any], list]:
+    """D60's network search: Optuna TPE over the network's ``space``, ``search.trials`` trials, each scored by mean
+    inner-fold log loss on the same household folds a grid uses. Sequential and seeded from ``seed``, so a cell
+    repeats its search exactly. Returns the best trial's values and the trial log (values, loss), in trial order."""
+    import optuna
+
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    space, spec = config["networks"][network]["space"], config.get("search", {})
+    inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed)
+
+    def objective(trial) -> float:
+        hyper = {name: _suggest(trial, name, values) for name, values in space.items()}
+        return _inner_loss(data, rows, inner, network, hyper, config, seed + 7919 * (trial.number + 1))
+
+    sampler = optuna.samplers.TPESampler(seed=seed % 2**31, n_startup_trials=int(spec.get("startup_trials", 10)))
+    study = optuna.create_study(direction="minimize", sampler=sampler)
+    study.optimize(objective, n_trials=int(spec.get("trials", 40)))
+    log = [{**t.params, "inner_log_loss": t.value} for t in study.trials]
+    return {name: study.best_trial.params[name] for name in space}, log
+
+
 def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-             maps: MapTotals, seed: int | None = None) -> dict[str, Any]:
+             maps: MapTotals, seed: int | None = None,
+             predictions_out: dict[str, np.ndarray] | None = None) -> dict[str, Any]:
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
     Map names are ``<network>/<kind>/<group>``: kinds ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
     a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means). ``seed``: a D60
-    cell's seed (shared_design); by default the fold's own, as every run before D60.
+    cell's seed (shared_design); by default the fold's own, as every run before D60. ``predictions_out``, when
+    given, receives each model's test-fold P(case) (per person: never put into a report, D22).
     """
     if seed is None:
         seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
@@ -835,7 +1011,7 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         inner = household_folds(y_train, data.household[train], config["inner_folds"], seed + 7)
         predictions, out["benchmarks"], out["seconds"]["benchmarks"] = fit_benchmarks(data, train, test, config, seed, inner)
         for name, p in predictions.items():
-            out["metrics"][name] = classification_metrics(y_test, p)
+            out["metrics"][name] = classification_metrics(y_test, p, flag_share=float(y_train.mean()))
     else:
         predictions = {}
 
@@ -856,7 +1032,7 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         image, static_t, _ = tensors(data, test, scaler)
         member_p = model.member_predictions(image, static_t)
         predictions[network] = member_p.mean(axis=0)
-        out["metrics"][network] = classification_metrics(y_test, predictions[network])
+        out["metrics"][network] = classification_metrics(y_test, predictions[network], flag_share=float(y_train.mean()))
         out[network] = {"hyperparameters": hyper, "best_epoch": model.epochs, "inner_scores": inner_scores,
                         "members": member_metrics(y_test, member_p)}
         if scaler.image.method != "cell_z":  # per-channel; min and max are one person's values and stay local (D22)
@@ -902,6 +1078,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         out["seconds"][f"{network}_maps"] = time.perf_counter() - start
     if data.label_age is not None:  # the canvas test: does a model beat age within an age band?
         out["auc_by_age"] = auc_by_age(y_test, data.label_age[test], predictions)
+    if predictions_out is not None:
+        predictions_out.update(predictions)
     return out
 
 

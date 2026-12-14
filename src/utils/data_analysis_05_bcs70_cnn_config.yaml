@@ -115,8 +115,8 @@ profiles:
     tasks: [degree_34, malaise_new_51, obese_46]
     run_benchmarks: false
     networks:
-      cnn:
-        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false}
+      cnn:  # the pre-D60 default
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, pooling: mean}
         grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
       cnn_masked:
         architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, type: cnn, pooling: masked_mean}
@@ -155,8 +155,42 @@ profiles:
   # D55: life patterns and predictability on degree by 34 (the `patterns` block above). `patterns` command.
   patterns: {}
   # The fixture: two tasks, two folds, tiny networks. `--data-root tests/fixtures/bcs70_fixture`.
+  # D60: the rerun (06_rerun.py), as analysis 04's `rerun` profile: the eight tasks, every benchmark plus the extras,
+  # the image GRU (primary), the attention CNN (analysis 04's default) and the records GRU.
+  rerun:
+    extra_benchmarks: [lightgbm_static, lightgbm_mask]
+    search: {trials: 40, startup_trials: 10}
+    training: {optimizer: adamw}
+    networks:
+      rnn:
+        architecture: {layers: 1, bidirectional: true}
+        space: &gru_space
+          hidden: [16, 32, 64]
+          layers: [1, 2]
+          dropout: {low: 0.0, high: 0.4}
+          weight_decay: {low: 1.0e-6, high: 1.0e-2, log: true}
+          lr: {low: 1.0e-4, high: 3.0e-3, log: true}
+          batch_size: [128, 256, 512]
+          schedule: [constant, cosine]
+          pooling: [final, attention]
+          statics: [head, steps]
+          cell_mask: [0.0, 0.1, 0.2]
+      cnn:
+        architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 32, causal: false, pooling: attention}
+        space:
+          width: [16, 32, 64]
+          dropout: {low: 0.0, high: 0.4}
+          weight_decay: {low: 1.0e-6, high: 1.0e-2, log: true}
+          lr: {low: 1.0e-4, high: 3.0e-3, log: true}
+          batch_size: [128, 256, 512]
+          schedule: [constant, cosine]
+          cell_mask: [0.0, 0.1, 0.2]
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        space: *gru_space
   smoke:
     tasks: [obese_46, degree_34]
+    rerun_design: {repeats: 2, lockbox_seeds: 2}   # 06_rerun on the fixture
     comparisons:
       tasks: [degree_34]
       parts: [time_order, inputs, ensemble, childhood, lifecourse, format]

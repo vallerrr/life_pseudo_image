@@ -87,15 +87,24 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
     return records
 
 
-def _ols_slope(x: np.ndarray, y: np.ndarray) -> dict[str, float]:
-    """Slope of ``y`` on ``x`` and its naive standard error."""
+def _ols_slope(x: np.ndarray, y: np.ndarray, groups: np.ndarray | None = None) -> dict[str, float]:
+    """Slope of ``y`` on ``x`` and its naive standard error. With ``groups`` (each point's share), every share
+    weighs the same in all, however many units it has: share 1.0 runs once per fold, the smaller shares once per
+    fold and repeat, and unweighted the 100% point counted less (D60)."""
     if len(x) < 3 or np.ptp(x) == 0:
         return {"slope": float("nan"), "se": float("nan")}
+    if groups is None:
+        w = np.ones_like(x, dtype=float)
+    else:
+        _, inverse, sizes = np.unique(groups, return_inverse=True, return_counts=True)
+        w = 1.0 / sizes[inverse]
+        w = w * len(w) / w.sum()  # mean weight 1, so the error's scale stays the unweighted one's
     X = np.column_stack([np.ones_like(x), x])
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    XtW = X.T * w
+    beta = np.linalg.solve(XtW @ X, XtW @ y)
     resid = y - X @ beta
-    sigma2 = resid @ resid / (len(x) - 2)
-    cov = sigma2 * np.linalg.inv(X.T @ X)
+    sigma2 = (w * resid) @ resid / (len(x) - 2)
+    cov = sigma2 * np.linalg.inv(XtW @ X)
     return {"slope": float(beta[1]), "se": float(np.sqrt(cov[1, 1]))}
 
 
@@ -131,14 +140,16 @@ def summarise(records: list[dict[str, Any]], config: dict[str, Any], metric: str
                 "mean": [float(diffs[s].mean()) for s in shares],
                 "se": [float(diffs[s].std(ddof=1) / math.sqrt(len(diffs[s]))) if len(diffs[s]) > 1 else float("nan")
                        for s in shares],
-                "per_doubling": _ols_slope(x, np.concatenate([diffs[s] for s in shares])),
+                "per_doubling": _ols_slope(x, np.concatenate([diffs[s] for s in shares]),
+                                           np.concatenate([np.full(len(diffs[s]), s) for s in shares])),
                 **({"which": [best_at[s] for s in shares]} if ref == "best" else {}),
             }
 
     per_doubling = {}
     for model in benchmarks + networks:
         x = np.array([math.log2(r["n_train"]) for r in records])
-        per_doubling[model] = _ols_slope(x, np.array([r["metrics"][model][metric] for r in records]))
+        per_doubling[model] = _ols_slope(x, np.array([r["metrics"][model][metric] for r in records]),
+                                         np.array([r["share"] for r in records]))
     # The last doubling alone (50% -> 100%), where a curve that has flattened shows it.
     last = {}
     if len(shares) >= 2:

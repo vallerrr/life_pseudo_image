@@ -498,7 +498,7 @@ def figures(args) -> None:
     style = load_style(NOTEBOOK)
     out = savedir(style)
     out.mkdir(parents=True, exist_ok=True)
-    stamp = Path(args.report).stem.rsplit("_", 2)[-2]
+    stamp = "_".join(Path(args.report).stem.rsplit("_", 2)[-2:])  # date and time of day: same-day reruns kept apart
     average = body["report"].endswith("_images")
     if body["report"].endswith("_stability"):  # D31
         from utils.data_analysis_04_hrs_chronic_cnn_stability import stability_figures

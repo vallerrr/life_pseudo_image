@@ -37,7 +37,8 @@ outer_folds: 5
 inner_folds: 3
 # D60, the rerun (shared_design): per task, a household lockbox opened once with the frozen recipe, and
 # `repeats` x `outer_folds` development folds on the rest; each repeat's seed draws its split and its fits.
-design:
+# (Not `design`, which names the canvas design in its profiles.)
+rerun_design:
   lockbox_share: 0.15
   repeats: 10
   lockbox_seeds: 10
@@ -60,6 +61,7 @@ networks:
       dilations: [1, 2, 4]    # reaches every bin of an image up to 14 bins wide, either side
       hidden: 32
       causal: false           # every cell precedes the status interview (D23)
+      pooling: attention      # D60: attention over observed bins (D57) is the default; `mean` stays in `pooling`
     grid:
       width: [16, 32]
       lr: [0.0003, 0.001]
@@ -319,6 +321,7 @@ profiles:
     status_bin: 13
     outer_folds: 2
     inner_folds: 2
+    rerun_design: {repeats: 2, lockbox_seeds: 2}   # 06_rerun on the fixture
     networks:
       cnn:
         architecture: {kernels: [[4, 5]], dilations: [1, 2, 4], hidden: 8, causal: false}
@@ -371,9 +374,9 @@ profiles:
     conditions: [death, depression, diabe]
     run_benchmarks: false
     networks:
-      cnn: *cnn_default
+      cnn: {<<: *cnn_default, architecture: {<<: *cnn_arch, pooling: mean}}   # the pre-D60 default
       cnn_masked: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean}}
-      cnn_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, age: true}}
+      cnn_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: mean, age: true}}
       cnn_masked_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: masked_mean, age: true}}
       cnn_attention: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention}}
       cnn_attention_age: {<<: *cnn_default, architecture: {<<: *cnn_arch, type: cnn, pooling: attention, age: true}}
@@ -595,6 +598,45 @@ profiles:
     status_bin: 13
     prediction_counts: true
     skip_benchmarks: [logistic_windows, elastic_net_cells, boosting_cells, lightgbm_summary]
+  # D60: the rerun (06_rerun.py; shared_design). Every outcome, every benchmark (no skips; elastic_net_cells and
+  # lightgbm_cells are the comparators) plus the two extras; the image GRU (primary), the attention CNN and the
+  # records GRU (main run only). Each task: a household lockbox, 5 folds x 10 repeats on the rest. new_diabe joins
+  # `conditions` only if `make hrs-new-diabetes-counts` allows it.
+  # Networks: D60's TPE search (`search`; each network's `space`) in place of the grids, AdamW. GRU-only choices:
+  # layers, final-state or attention pooling, statics at the head or at every step. Benchmarks keep their grids.
+  rerun:
+    conditions: [diabe, hearte, cancre, death, depression, stroke, dementia, adl]
+    status_bin: 13
+    extra_benchmarks: [lightgbm_static, lightgbm_mask]
+    search: {trials: 40, startup_trials: 10}
+    training: {optimizer: adamw}
+    networks:
+      rnn:
+        architecture: *rnn_arch
+        space: &gru_space
+          hidden: [16, 32, 64]
+          layers: [1, 2]
+          dropout: {low: 0.0, high: 0.4}
+          weight_decay: {low: 1.0e-6, high: 1.0e-2, log: true}
+          lr: {low: 1.0e-4, high: 3.0e-3, log: true}
+          batch_size: [128, 256, 512]
+          schedule: [constant, cosine]
+          pooling: [final, attention]
+          statics: [head, steps]
+          cell_mask: [0.0, 0.1, 0.2]
+      cnn:
+        architecture: *cnn_arch
+        space:
+          width: [16, 32, 64]
+          dropout: {low: 0.0, high: 0.4}
+          weight_decay: {low: 1.0e-6, high: 1.0e-2, log: true}
+          lr: {low: 1.0e-4, high: 3.0e-3, log: true}
+          batch_size: [128, 256, 512]
+          schedule: [constant, cosine]
+          cell_mask: [0.0, 0.1, 0.2]
+      records:
+        architecture: {type: records, layers: 1, bidirectional: true}
+        space: *gru_space
   # New diabetes (D60): free of it at the status interview, first reported within 3 waves (~6 years); the status
   # interview in the image, as for death and new depression. `make hrs-new-diabetes-counts` first: D60 adds it to
   # the rerun's tasks only if its counts allow.

@@ -20,19 +20,22 @@ Pending, before any code:
 - [x] **[owner]** `history`-shuffle caveat kept; complementary suppression for publication only (2026-12-14).
 - [ ] **[owner]** HRS and BCS70 licences for EuroHPC (Q1, Q23): to check before any data moves.
 - [x] **[owner]** Records GRU: in the main run only (2026-12-14).
-- [ ] **[owner]** Comparators fixed for all tasks: LightGBM cells and a logistic regression (2026-12-14). Left: which
-      logistic (`logistic_summary`, `elastic_net_cells`, or a new one on records), and whether a win needs both.
+- [x] **[owner]** Comparators fixed for all tasks: LightGBM cells and `elastic_net_cells`; a win needs both (2026-12-14).
 - [ ] **[owner]** BMRC first (2026-12-14): data location, account / partition, environment (see conductor).
 
 Build, once those are settled:
-- [ ] Lockbox split (ID hash in reports) and 5 × 10 development folds; the frozen-config-hash guard.
-- [ ] Per-fit metric rows (AUC, AUPRC, log loss, Brier, ICI, calibration intercept and slope, F1 / precision / recall,
-      hyperparameters, trial log); out-of-fold predictions kept in the blind directory only.
-- [ ] TPE search for the networks; attention pooling as the CNN default.
-- [ ] Data fixes: HRS death wave without `RADAGE_M`; BCS70 hypertension with medication; age-0 class cell blanked;
-      degree_34 childhood windows; new diabetes task (counts first); canvas profiles removed.
-- [ ] CPU determinism (torch, LightGBM), fixed threads, `--fold` / `--repeat` sharding and a merge step, clean-tree
-      guard, figure names with the time of day; learning-curve 100% share weighted equally; ICI and slope in run reports.
+- [x] Lockbox split (ID hash in reports) and 5 × 10 development folds; the frozen-config-hash guard (`shared_design`).
+- [x] Per-fit metric rows (AUC, AUPRC, log loss, Brier, ICI, calibration intercept and slope, F1 / precision / recall,
+      hyperparameters, trial log); out-of-fold predictions kept in the blind directory only (`06_rerun.py`, rows CSV).
+- [x] TPE search for the networks (`search`, each network's `space`); attention pooling as the CNN default.
+- [ ] Data fixes: HRS death wave without `RADAGE_M`; BCS70 hypertension with medication; degree_34 childhood
+      windows; new diabetes task (counts first); canvas profiles removed — *done*. **Age-0 class cell blanked: not
+      done**, it changes D51's life course and D55's patterns (question to the owner, 2026-12-14).
+- [x] CPU determinism (torch, LightGBM, and the elastic net's saga, seeded), fixed threads, per-cell sharding and a
+      merge step (`06_rerun.py` `cell` / `finalize`); figure names with the time of day; learning-curve shares weighted
+      equally; ICI and calibration in the metrics. *Left for the conductor:* the clean-tree guard.
+- [ ] **[owner]** `make hrs-new-diabetes-counts`, then add `new_diabe` to the `rerun` profile's conditions if they allow.
+- [ ] Python 3.12 environment for BMRC (numpy 2.5 has no 3.11 wheel); run the suite under it.
 - [ ] The cluster conductor, BMRC first (Slurm arrays over task × repeat × fold); EuroHPC later.
 
 ---

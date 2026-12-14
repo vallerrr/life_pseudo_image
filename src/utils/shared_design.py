@@ -41,7 +41,7 @@ class Design:
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "Design":
-        spec = config.get("design", {})
+        spec = config.get("rerun_design", {})
         return cls(lockbox_share=float(spec.get("lockbox_share", cls.lockbox_share)),
                    repeats=int(spec.get("repeats", cls.repeats)),
                    outer_folds=int(config.get("outer_folds", cls.outer_folds)),

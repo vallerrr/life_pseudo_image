@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-diabetes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check bcs70-records
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-diabetes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check bcs70-records rerun-smoke rerun-hrs-prepare rerun-bcs70-prepare rerun-hrs-finalize rerun-bcs70-finalize rerun-hrs-lockbox-prepare rerun-bcs70-lockbox-prepare
 
 PYTHON ?= python
 
@@ -245,3 +245,30 @@ hrs-patterns:
 clean:
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
 	rm -rf .pytest_cache
+
+## D60 rerun (06_rerun.py): prepare writes the datasets and plan under the blind data folder; the cells are the
+## cluster's work (one process per cell, or --all on one machine); finalize writes the report. The lockbox needs
+## the development run's config hash: make rerun-hrs-lockbox-prepare FROZEN=<hash>.
+rerun-smoke:
+	rm -rf tmp/rerun_smoke
+	$(PYTHON) src/data_analysis/06_rerun.py prepare --profile smoke --rand-file tests/fixtures/randhrs_fixture.dta --tasks death --run-dir tmp/rerun_smoke --report-dir tmp/rerun_smoke/reports
+	$(PYTHON) src/data_analysis/06_rerun.py cell --run-dir tmp/rerun_smoke --all
+	$(PYTHON) src/data_analysis/06_rerun.py finalize --run-dir tmp/rerun_smoke --report-dir tmp/rerun_smoke/reports
+
+rerun-hrs-prepare:
+	$(PYTHON) src/data_analysis/06_rerun.py prepare --cohort hrs --profile rerun
+
+rerun-bcs70-prepare:
+	$(PYTHON) src/data_analysis/06_rerun.py prepare --cohort bcs70 --profile rerun
+
+rerun-hrs-finalize:
+	$(PYTHON) src/data_analysis/06_rerun.py finalize --cohort hrs --profile rerun
+
+rerun-bcs70-finalize:
+	$(PYTHON) src/data_analysis/06_rerun.py finalize --cohort bcs70 --profile rerun
+
+rerun-hrs-lockbox-prepare:
+	$(PYTHON) src/data_analysis/06_rerun.py prepare --cohort hrs --profile rerun --stage lockbox --frozen-hash $(FROZEN)
+
+rerun-bcs70-lockbox-prepare:
+	$(PYTHON) src/data_analysis/06_rerun.py prepare --cohort bcs70 --profile rerun --stage lockbox --frozen-hash $(FROZEN)

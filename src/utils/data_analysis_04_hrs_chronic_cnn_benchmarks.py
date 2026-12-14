@@ -129,14 +129,15 @@ def _ridge_cv(config: dict[str, Any], inner: list) -> LogisticRegressionCV:
                                 scoring="neg_log_loss", l1_ratios=(0.0,), use_legacy_attributes=False)
 
 
-def _elastic_net_cv(config: dict[str, Any], inner: list) -> LogisticRegressionCV:
+def _elastic_net_cv(config: dict[str, Any], inner: list, seed: int) -> LogisticRegressionCV:
     spec = config["benchmarks"]["elastic_net"]
     # saga is single-threaded and, on the real cells, mostly runs to max_iter: ~8-10 min per
     # outer fold on one core (2026-10-26 run). The inner folds and l1 ratios are independent
-    # fits, so n_jobs spreads them over the cores without changing any result.
+    # fits, so n_jobs spreads them over the cores without changing any result. saga shuffles its samples: without
+    # random_state it drew from numpy's global state, so a fit depended on what ran before it (D60: seeded).
     return LogisticRegressionCV(Cs=spec["Cs"], cv=inner, solver="saga", max_iter=spec["max_iter"], tol=1e-3,
                                 scoring="neg_log_loss", l1_ratios=tuple(spec["l1_ratios"]), use_legacy_attributes=False,
-                                n_jobs=n_threads(config))
+                                n_jobs=n_threads(config), random_state=seed % 2**31)
 
 
 def tune_lightgbm(X: np.ndarray, y: np.ndarray, inner: list, config: dict[str, Any], seed: int):
@@ -204,7 +205,7 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
     def elastic_net() -> np.ndarray:
         tr, te = cell_features(data, train), cell_features(data, test)
         seen = _seen_columns(tr)
-        model = _linear(_elastic_net_cv(config, inner))
+        model = _linear(_elastic_net_cv(config, inner, seed))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # saga's ConvergenceWarning at the loosest penalties
             model.fit(tr[:, seen], y)
