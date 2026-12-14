@@ -35,6 +35,13 @@ canvas_counts:
 
 outer_folds: 5
 inner_folds: 3
+# D60, the rerun (shared_design): per task, a household lockbox opened once with the frozen recipe, and
+# `repeats` x `outer_folds` development folds on the rest; each repeat's seed draws its split and its fits.
+design:
+  lockbox_share: 0.15
+  repeats: 10
+  lockbox_seeds: 10
+  tag: d60
 
 # How the image values are scaled on each training fold (shared_model_input.fit_standardiser,
 # D33). `cell_z`: per channel and age bin, SD from same-age peers (every run up to

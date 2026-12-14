@@ -819,13 +819,15 @@ def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str,
 
 
 def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-             maps: MapTotals) -> dict[str, Any]:
+             maps: MapTotals, seed: int | None = None) -> dict[str, Any]:
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
     Map names are ``<network>/<kind>/<group>``: kinds ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
-    a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means).
+    a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means). ``seed``: a D60
+    cell's seed (shared_design); by default the fold's own, as every run before D60.
     """
-    seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
+    if seed is None:
+        seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
     y_train, y_test = data.y[train], data.y[test]
     out: dict[str, Any] = {"metrics": {}, "seconds": {}, "sanity": {}}
 
