@@ -197,6 +197,6 @@ profiles:
       elastic_net: {Cs: 2, l1_ratios: [0.5], max_iter: 200}
       lightgbm:
         grid: {num_leaves: [15], learning_rate: [0.1], min_child_samples: [20]}
-        fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0}
+        fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0, deterministic: true, force_row_wise: true}
         max_estimators: 50
         early_stopping_rounds: 10

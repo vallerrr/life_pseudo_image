@@ -32,7 +32,20 @@ PSEUDO_IMAGE_CNN_CONFIG = SRC_DIR / "utils" / "data_analysis_02_pseudo_image_cnn
 HRS_CHRONIC_CNN_CONFIG = SRC_DIR / "utils" / "data_analysis_04_hrs_chronic_cnn_config.yaml"
 
 # --- data -----------------------------------------------------------------
-DATA_DIR = PROJECT_ROOT / "data"
+# D60: on a cluster the data sit outside the checkout, in ``pseudo_image_data/`` beside the repository's folder
+# (the same layout as ``data/``: hrs/, bcs70/, analysis/), so restricted rows and the run's out-of-fold predictions
+# never enter the checkout. ``PSEUDO_IMAGE_DATA`` names another folder; with neither, ``data/`` in the repository.
+DATA_ENV = "PSEUDO_IMAGE_DATA"
+SIBLING_DATA_DIR = PROJECT_ROOT.parent / "pseudo_image_data"
+
+
+def _data_dir() -> Path:
+    if os.environ.get(DATA_ENV):
+        return Path(os.environ[DATA_ENV]).expanduser().resolve()
+    return SIBLING_DATA_DIR if SIBLING_DATA_DIR.is_dir() else PROJECT_ROOT / "data"
+
+
+DATA_DIR = _data_dir()
 HRS_DIR = DATA_DIR / "hrs"  # source pull; immutable, never edited in place
 RAND_HRS_FILE = HRS_DIR / "randhrs1992_2022v2_STATA" / "randhrs1992_2022v2.dta"  # blind (D07); v1: --rand-file
 # BCS70 source pull: one UKDA-<SN>-stata/ directory per study; blind (D49), immutable.

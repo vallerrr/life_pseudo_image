@@ -74,9 +74,9 @@ benchmarks:
   logistic_Cs: 10                       # ridge strengths searched for the summary / window logistic
   windows: [[50, 60], [60, 70], [70, 200]]  # age windows of the manual life-course model
   elastic_net: {Cs: 6, l1_ratios: [0.2, 0.5, 0.8], max_iter: 500}
-  lightgbm:
+  lightgbm:  # D60: `fixed` adds deterministic histograms, row-wise
     grid: {num_leaves: [15, 63], learning_rate: [0.03, 0.1], min_child_samples: [20, 100]}
-    fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0}
+    fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0, deterministic: true, force_row_wise: true}
     max_estimators: 2000
     early_stopping_rounds: 50
 
@@ -248,7 +248,10 @@ sanity:
   param_random: true          # every fold
   label_random_folds: [0]     # costs a refit per fold listed
 
-device: auto
+# D60: CPU everywhere (MPS is not reproducible run to run). `threads`: every fit's thread count (LightGBM, elastic
+# net, torch); PSEUDO_IMAGE_THREADS overrides it, and reports record the count in force (shared_runtime).
+device: cpu
+threads: 1
 
 profiles:
   full: {}
@@ -323,7 +326,7 @@ profiles:
       elastic_net: {Cs: 2, l1_ratios: [0.5], max_iter: 100}
       lightgbm:
         grid: {num_leaves: [7], learning_rate: [0.1], min_child_samples: [20]}
-        fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0}
+        fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0, deterministic: true, force_row_wise: true}
         max_estimators: 30
         early_stopping_rounds: 5
     attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}

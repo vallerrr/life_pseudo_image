@@ -1,0 +1,16 @@
+# The cluster environment (D60): Python 3.12, CPU only, installed from wheels into a venv by the launcher.
+# Top-level pins match the local conda env (environment.yml) so local and cluster fits use the same
+# library versions; numpy 2.5 has no Python 3.11 wheel, so the cluster's Python module must be 3.12.
+# Checked 2026-12-14: every pin resolves for cp312 manylinux x86_64 (pip --dry-run --only-binary=:all:).
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.5.1
+scipy==1.18.0
+pandas==3.0.5
+matplotlib==3.11.1
+pyyaml==6.0.3
+pytest==9.1.1
+torch==2.14.1+cpu
+scikit-learn==1.9.1
+lightgbm==4.7.0
+pyarrow==25.0.0
+optuna==5.1.0

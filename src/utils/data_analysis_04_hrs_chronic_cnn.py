@@ -61,6 +61,7 @@ from utils.shared_evaluation import map_similarity, population_map
 from utils.shared_hrs_chronic import ChronicDataset
 from utils.shared_model_input import fit_standardiser
 from utils.shared_reproducibility import stable_seed
+from utils.shared_runtime import configure_torch
 
 
 
@@ -595,6 +596,7 @@ def _train(data: ChronicDataset, fit_rows: np.ndarray, stop_rows: np.ndarray, sc
     reads_age = architecture.get("type", network) == "records" or architecture.get("age")  # D53, D57
     if reads_age and data.bin_ages is not None:  # BCS70: the sweeps' ages
         architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
+    configure_torch(config)  # D60: the run's thread count, deterministic kernels
     model, epochs, _ = fit_classifier(
         train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]),
     )

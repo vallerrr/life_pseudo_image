@@ -37,6 +37,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from utils.shared_hrs_chronic import ChronicDataset
+from utils.shared_runtime import n_threads
 
 BENCHMARKS = (
     "logistic_static",
@@ -135,7 +136,7 @@ def _elastic_net_cv(config: dict[str, Any], inner: list) -> LogisticRegressionCV
     # fits, so n_jobs spreads them over the cores without changing any result.
     return LogisticRegressionCV(Cs=spec["Cs"], cv=inner, solver="saga", max_iter=spec["max_iter"], tol=1e-3,
                                 scoring="neg_log_loss", l1_ratios=tuple(spec["l1_ratios"]), use_legacy_attributes=False,
-                                n_jobs=spec.get("n_jobs", -1))
+                                n_jobs=n_threads(config))
 
 
 def tune_lightgbm(X: np.ndarray, y: np.ndarray, inner: list, config: dict[str, Any], seed: int):
@@ -145,7 +146,7 @@ def tune_lightgbm(X: np.ndarray, y: np.ndarray, inner: list, config: dict[str, A
     spec = config["benchmarks"]["lightgbm"]
     grid = [dict(zip(spec["grid"], v)) for v in itertools.product(*spec["grid"].values())]
     base = {**spec["fixed"], "n_estimators": spec["max_estimators"], "random_state": seed % 2**31, "verbose": -1,
-            "n_jobs": spec.get("n_jobs", -1)}
+            "n_jobs": n_threads(config)}
     scores = []
     for params in grid:
         losses, rounds = [], []

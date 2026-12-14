@@ -89,6 +89,7 @@ from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import (
 from utils.shared_hrs_chronic import ChronicDataset
 from utils.shared_hrs_ingest import _delta
 from utils.shared_secure_report import MIN_CELL
+from utils.shared_runtime import n_threads
 
 ORIGINAL_BENCHMARKS = ("logistic_static", "logistic_summary", "lightgbm_summary", "lightgbm_cells")
 STACKABLE_BENCHMARKS = ("logistic_summary", "lightgbm_summary", "lightgbm_cells")
@@ -255,7 +256,7 @@ def _lightgbm_refit(X: np.ndarray, y: np.ndarray, best: dict[str, Any], config: 
 
     spec = config["benchmarks"]["lightgbm"]
     model = lightgbm.LGBMClassifier(**spec["fixed"], n_estimators=max(best["n_estimators"], 1),
-                                    random_state=seed % 2**31, verbose=-1, n_jobs=spec.get("n_jobs", -1),
+                                    random_state=seed % 2**31, verbose=-1, n_jobs=n_threads(config),
                                     **{k: best[k] for k in spec["grid"]})
     return model.fit(X, y)
 

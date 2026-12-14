@@ -78,6 +78,7 @@ from utils.shared_hrs_ingest import read_rand  # noqa: E402
 from utils.shared_hrs_variables import CHANNEL_SETS, STATIC_SETS, channel_domains  # noqa: E402
 from utils.shared_secure_report import SecureReport, guarded  # noqa: E402
 from utils.shared_style import load_style, savedir  # noqa: E402
+from utils.shared_runtime import resolved
 
 NOTEBOOK = "04_hrs_chronic_cnn"
 # Named collections a profile replaces whole, at any depth: an arm, model or event set that
@@ -105,7 +106,7 @@ def load_config(profile: str) -> dict[str, Any]:
         raise ValueError(f"profile must be one of {sorted(profiles)}, got {profile!r}")
     config = _merge(raw, profiles[profile])
     config["profile"] = profile
-    return config
+    return resolved(config)  # D60: the thread count in force, as reports record it
 
 
 def dataset_section(report: SecureReport, raw: dict[str, Any]) -> dict[str, Any]:

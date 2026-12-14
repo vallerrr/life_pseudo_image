@@ -16,4 +16,5 @@ dependencies:
   - scikit-learn>=1.5             # stratified folds
   - lightgbm>=4.5                 # analysis 04's tuned boosting benchmarks (D29)
   - pyarrow>=17                   # results to Parquet (spec §7)
+  - optuna>=5.1                   # the networks' TPE search (D60)
   - pip

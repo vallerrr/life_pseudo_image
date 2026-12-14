@@ -49,6 +49,7 @@ from utils.shared_bcs70_tasks import TASKS, build_task_dataset  # noqa: E402
 from utils.shared_bcs70_variables import (FILES, ID, IMAGE_ROWS, OUTCOMES, SWEEP_AGES, BCS70Error, build_table,  # noqa: E402
                                           read_file, required_columns)
 from utils.shared_secure_report import SecureReport, guarded  # noqa: E402
+from utils.shared_runtime import resolved
 
 NOTEBOOK = "05_bcs70_cnn"
 CONFIG = P.SRC_DIR / "utils" / "data_analysis_05_bcs70_cnn_config.yaml"
@@ -78,7 +79,7 @@ def load_config(profile: str) -> dict[str, Any]:
     for key in ("conditions", "status_bin", "counts_bins", "canvas_counts", "death_horizon_years", "channel_set"):
         config.pop(key, None)  # HRS-only settings
     config["profile"] = profile
-    return config
+    return resolved(config)  # D60: the thread count in force, as reports record it
 
 
 def _data_stamp(root: Path) -> Path:

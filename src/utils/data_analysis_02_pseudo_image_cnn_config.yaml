@@ -19,7 +19,7 @@ architecture:
 
 # auto = Apple GPU (MPS) when present, else CPU. MPS is ~8x faster here but not
 # bit-reproducible run to run; set cpu when a rerun must match exactly.
-device: auto
+device: cpu  # D60: CPU everywhere
 
 # Static covariates the model sees, by name (shared_model_input.STATIC_NAMES).
 # Frailty is withheld by default: it is unmeasurable in a real cohort.
