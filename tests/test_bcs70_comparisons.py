@@ -233,7 +233,7 @@ def test_patterns_command_and_figures_on_the_fixture(data, tmp_path):
     from utils.shared_style import load_style
 
     figs = pattern_figures(report["tasks"]["degree_34"], load_style("05_bcs70_cnn"))
-    assert set(figs) == {"accumulation", "events_auc", "events_concordance_cases"}
+    assert set(figs) == {"accumulation", "events_auc", "events_concordance_cases", "gaps_auc", "gaps_f1"}
 
 
 def test_images_command_and_figure_on_the_fixture(data, tmp_path):

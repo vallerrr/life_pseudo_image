@@ -59,6 +59,8 @@ def test_names_a_profile_does_not_fit_are_refused_before_any_data() -> None:
     named = {**config, "patterns": {**config["patterns"], "comparators": ["lightgbm_summary", "rnn"]}}
     with pytest.raises(ValueError, match=r"patterns.comparators names \['rnn'\]"):
         check_model_names(named, "patterns")
+    with pytest.raises(ValueError, match="patterns.gap_models"):
+        check_model_names(config, "patterns")
 
 
 def test_an_extra_pattern_network_the_run_already_fits_is_fitted_once() -> None:

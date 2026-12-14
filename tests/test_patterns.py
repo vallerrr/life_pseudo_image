@@ -10,6 +10,8 @@ from utils.data_analysis_04_hrs_chronic_cnn_patterns import (
     change_events,
     column_ages,
     exposure,
+    flags,
+    model_gap,
     pattern_groups,
     summarise,
 )
@@ -137,6 +139,12 @@ def test_summary_finds_a_planted_advantage_in_the_event_group_only(tmp_path) -> 
     assert s["all"]["models"]["bench"]["oe"]["mean"] == pytest.approx(
         float(np.mean([y[t].mean() - p_bench[t].mean() for _, t in folds])))
     assert "events/any/none" in s["groups"]
+    none = s["groups"]["events/left/none"]
+    assert len(none["models"]["net"]["fold"]["f1"]) == none["folds"] == 5
+    assert model_gap(none, "net", "bench", "auc")["mean"] == pytest.approx(0.0)  # the same predictions there
+    assert np.isfinite(model_gap(none, "net", "bench", "f1")["mean"])  # F1 is not: the flag cut is fold-wide
+    assert model_gap(s["groups"]["events/left/in_late"], "net", "bench", "auc")["lo"] > 0
+    assert 0 < s["all"]["models"]["bench"]["f1"] < 1
     assert s["groups"]["events/left/none"]["observed_bins"] == 3 and s["all"]["observed_bins"] == 3
     # nothing per person: every array in the summary is short
     def sizes(node):
@@ -162,6 +170,13 @@ def test_small_groups_report_only_suppressed_counts(tmp_path) -> None:
     assert s["contrasts"]["events/left/in_all vs events/left/none"]["folds"] == 0
 
 
+def test_flags_mark_the_training_prevalence_share_of_each_test_fold() -> None:
+    p = np.array([0.1, 0.9, 0.5, 0.3, 0.8, 0.2, 0.7, 0.4])
+    fold = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    out = flags(np.zeros(8), p, fold, {0: 0.25, 1: 0.5})
+    assert out.tolist() == [0, 1, 0, 0, 1, 0, 1, 0]
+
+
 def test_fold_paired_statistics_need_every_fold() -> None:
     """D59: a group short of min_cell cases in one fold gets no fold-paired O - E or gaps, only the pooled O - E."""
     from utils.data_analysis_04_hrs_chronic_cnn_patterns import _per_fold, concordance, contrast, describe
@@ -173,6 +188,7 @@ def test_fold_paired_statistics_need_every_fold() -> None:
     y = (rng.random(n) < 0.3).astype(int)
     p = {"a": np.clip(0.3 + 0.2 * (y - 0.3) + rng.normal(0, 0.1, n), 0.01, 0.99), "b": np.full(n, 0.3)}
     conc = {m: concordance(y, v) for m, v in p.items()}
+    flag = {m: (v > 0.35).astype(int) for m, v in p.items()}
     report = SecureReport("t", "test", out_dir=Path("/nonexistent"))
     small = np.zeros(n, bool)
     for f in range(folds):  # 12 cases and 30 controls a fold, but only 5 cases in fold 0
@@ -180,13 +196,13 @@ def test_fold_paired_statistics_need_every_fold() -> None:
         small[in_f[y[in_f] == 1][: 5 if f == 0 else 12]] = True
         small[in_f[y[in_f] == 0][:30]] = True
     everyone = np.ones(n, bool)
-    per_small = _per_fold(small, y, p, conc, fold, ["a", "b"], 11)
-    per_all = _per_fold(everyone, y, p, conc, fold, ["a", "b"], 11)
+    per_small = _per_fold(small, y, p, conc, fold, ["a", "b"], 11, flag)
+    per_all = _per_fold(everyone, y, p, conc, fold, ["a", "b"], 11, flag)
     assert sorted(per_small) == [1, 2, 3, 4]
-    found = describe(small, per_small, y, p, conc, ["a", "b"], ["a"], ["b"], report, folds)
+    found = describe(small, per_small, y, p, conc, ["a", "b"], ["a"], ["b"], report, flag, folds)
     assert found["folds"] == 4 and found["complete_folds"] is False
     assert "gaps" not in found and "oe" not in found["models"]["a"] and "fold" not in found["models"]["a"]
     assert np.isclose(found["models"]["a"]["oe_pooled"], y[small].mean() - p["a"][small].mean())
-    full = describe(everyone, per_all, y, p, conc, ["a", "b"], ["a"], ["b"], report, folds)
+    full = describe(everyone, per_all, y, p, conc, ["a", "b"], ["a"], ["b"], report, flag, folds)
     assert full["complete_folds"] and "gaps" in full and "oe" in full["models"]["a"]
     assert contrast(per_small, per_all, ["a", "b"], ["a"], ["b"], folds) == {"folds": 4, "complete_folds": False}

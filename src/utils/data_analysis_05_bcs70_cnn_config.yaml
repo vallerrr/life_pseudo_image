@@ -50,8 +50,11 @@ comparisons:
 # rows) is dropped, not merged.
 patterns:
   tasks: [degree_34]
-  benchmarks: [logistic_static, logistic_summary, lightgbm_summary, lightgbm_cells]
+  benchmarks: [logistic_static, lightgbm_static, logistic_summary, lightgbm_summary, lightgbm_cells]
   comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]
+  gap_models:                 # the gap figures: each model minus `primary`, in two panels with their own scales
+    fixed traits: [logistic_static, lightgbm_static]
+    image-based: [cnn, rnn, records]
   primary: lightgbm_summary
   extra_networks:             # D53's records GRU, after the run's networks so those keep the run's seeds
     records:

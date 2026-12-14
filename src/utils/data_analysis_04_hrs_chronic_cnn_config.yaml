@@ -115,8 +115,11 @@ subgroups:
 # the `patterns` profile (death within 6 years at 74-76, image 50-76 with the status interview, D48). Values are raw
 # image units: CES-D 0-8, BMI kg/m2, wealth asinh of $k (2022); 0/1 rows as coded (D15, D26).
 patterns:
-  benchmarks: [logistic_static, logistic_summary, lightgbm_summary, lightgbm_cells]
-  comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]   # each network's gaps are taken to these
+  benchmarks: [logistic_static, lightgbm_static, logistic_summary, lightgbm_summary, lightgbm_cells]
+  comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]
+  gap_models:                 # the gap figures: each model minus `primary`, in two panels with their own scales
+    fixed traits: [logistic_static, lightgbm_static]
+    image-based: [cnn, rnn, records]   # each network's gaps are taken to these
   primary: lightgbm_summary   # the comparator the figures draw (the best benchmark for 6-year death, ledger)
   extra_networks:             # fitted after the run's networks, so those keep the run's seeds
     records:                  # D53: a GRU over observed bins with age and gap, which matched the RNN

@@ -52,7 +52,7 @@ BENCHMARKS = (
 # ``lightgbm_mask``: which cells are observed, and the statics -- no values at all. On the
 # canvas the gray pattern shows when someone entered and when their history stops; this is
 # how far that alone goes.
-EXTRA_BENCHMARKS = ("lightgbm_mask",)
+EXTRA_BENCHMARKS = ("lightgbm_mask", "lightgbm_static")  # fitted only when asked for by name
 # A cell observed by fewer training people than this is dropped from the cell-level
 # models: boosting cannot bin it, and nothing can be learnt from it.
 MIN_CELL_OBSERVERS = 20
@@ -234,6 +234,8 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
     timed("lightgbm_snapshot", lightgbm_on("lightgbm_snapshot", snapshot_features))
     timed("lightgbm_summary", lightgbm_on("lightgbm_summary", summary_features))
     timed("lightgbm_cells", lightgbm_on("lightgbm_cells", cell_features))
+    if "lightgbm_static" in (only or ()) or "lightgbm_static" in config.get("extra_benchmarks", ()):
+        timed("lightgbm_static", lightgbm_on("lightgbm_static", static_features))  # the statics alone (as D39)
     if "lightgbm_mask" in config.get("extra_benchmarks", ()):
         def mask_fit_predict() -> np.ndarray:  # every mask column is 0/1, so none is dropped as unseen
             model, best, scores = tune_lightgbm(mask_features(data, train), y, inner, config, seed)

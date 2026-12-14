@@ -766,6 +766,7 @@ def test_patterns_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     assert "error" not in body, body.get("error")
     summary = body["conditions"]["death"]["summary"]
     assert summary["networks"] == ["cnn", "rnn", "records"]
+    assert "lightgbm_static" in summary["models"] and "f1" in summary["all"]["models"]["lightgbm_static"]
     assert {"accumulation/0", "accumulation/3+", "events/left_work/in_60_67", "events/any/sensitive_only"} <= set(
         summary["groups"])
     assert summary["definitions"]["column_ages"]["68_76"] == [68.0, 70.0, 72.0, 74.0]  # the status interview's bin
@@ -775,7 +776,7 @@ def test_patterns_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     style_dir = tmp_path / "figs"
     module.savedir = lambda style: style_dir
     module.figures(type("Args", (), {"report": str(report), "reference": None})())
-    assert len(list(style_dir.glob("patterns_death_*"))) == 3 * len(module.load_style(module.NOTEBOOK)["formats"])
+    assert len(list(style_dir.glob("patterns_death_*"))) == 5 * len(module.load_style(module.NOTEBOOK)["formats"])
 
 
 def test_pathway_stability_finds_planted_pathways_and_not_noise() -> None:
