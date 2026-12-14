@@ -167,7 +167,8 @@ def _prepare(args, config: dict[str, Any], frozen: str, report: SecureReport) ->
         report.add(f"tasks/{name}/dataset", script.dataset_section(report, data.report))
         report.add(f"tasks/{name}/design", design_section(data.y, data.household, task, design, report))
         for cell in plan_cells(data, design, args.stage):
-            cells.append({"task": name, "stage": cell.stage, "repeat": cell.repeat, "fold": cell.fold, "seed": cell.seed})
+            cells.append({"task": name, "stage": cell.stage, "repeat": cell.repeat, "fold": cell.fold, "seed": cell.seed,
+                          "n_train": int(len(cell.train))})
     report.add("cells", len(cells))
     from utils.shared_secure_report import data_file_stamp
     _write_json(run_dir / "config.json", config)
@@ -203,6 +204,10 @@ def load_dataset(run_dir: Path, task: str):
 def cell_paths(run_dir: Path, entry: dict[str, Any]) -> tuple[Path, Path]:
     stem = run_dir / "cells" / entry["task"] / f"{entry['stage']}_r{entry['repeat']:02d}_f{entry['fold']}"
     return stem.with_suffix(".json"), stem.with_suffix(".npz")
+
+
+def done(run_dir: Path, plan: dict[str, Any]) -> list[bool]:
+    return [cell_paths(run_dir, e)[0].exists() for e in plan["cells"]]
 
 
 def find_cell(data, design: Design, entry: dict[str, Any]) -> Cell:
@@ -267,8 +272,66 @@ def cell(args, config: dict[str, Any]) -> None:
 def status(args, config: dict[str, Any]) -> None:
     del config
     plan, _ = load_plan(args.run_dir)
-    done = [i for i, e in enumerate(plan["cells"]) if cell_paths(args.run_dir, e)[0].exists()]
-    print(f"{len(done)} of {len(plan['cells'])} cells done")
+    failures = sum(1 for path in args.run_dir.glob("attempt-*/failures-r*.jsonl") for _ in open(path))
+    print(f"{sum(done(args.run_dir, plan))} of {len(plan['cells'])} cells done; {failures} failures logged")
+
+
+# --- cluster workers (launch/, D60): a shared counter over the cells still to do ---------------
+def attempt(args, config: dict[str, Any]) -> None:
+    """Start a worker allocation's attempt: the cells not done, the largest training sets first (so the longest
+    cells do not start last), at most ``--max-cells`` of them, and a claim counter at 0."""
+    del config
+    plan, _ = load_plan(args.run_dir)
+    finished = done(args.run_dir, plan)
+    order = sorted((i for i, f in enumerate(finished) if not f), key=lambda i: (-plan["cells"][i].get("n_train", 0), i))
+    if args.max_cells is not None:
+        order = order[: args.max_cells]
+    directory = args.attempt
+    directory.mkdir(parents=True)
+    np.save(directory / "order.npy", np.asarray(order, dtype=np.int64))
+    (directory / "claims").write_bytes(bytes(8))
+    print(json.dumps({"attempt": str(directory), "cells": len(plan["cells"]), "done": sum(finished),
+                      "to_compute": len(order)}), flush=True)
+
+
+def claim(path: Path) -> int:
+    """The next position of the shared counter, under a POSIX record lock (cross-node on GPFS and Lustre)."""
+    import fcntl
+
+    with open(path, "r+b") as handle:
+        fcntl.lockf(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            value = int.from_bytes(handle.read(8), "little")
+            handle.seek(0)
+            handle.write((value + 1).to_bytes(8, "little"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        finally:
+            fcntl.lockf(handle.fileno(), fcntl.LOCK_UN)
+    return value
+
+
+def work(args, config: dict[str, Any]) -> None:
+    """One worker (``SLURM_PROCID`` is its rank): claim cells until the attempt's order runs out. A cell that fails
+    is logged by where it failed (never its message, D22) and left undone, so a resumed run computes it again."""
+    del config
+    plan, frozen = load_plan(args.run_dir)
+    order = np.load(args.attempt / "order.npy")
+    rank = int(os.environ.get("SLURM_PROCID", "0"))
+    failures = args.attempt / f"failures-r{rank:05d}.jsonl"
+    while (position := claim(args.attempt / "claims")) < len(order):
+        index = int(order[position])
+        start = time.perf_counter()
+        try:
+            compute_cell(args.run_dir, plan, frozen, index)
+        except Exception as error:  # noqa: BLE001 -- a message or traceback can carry a person's values
+            if args.debug:
+                raise
+            with open(failures, "a") as handle:
+                handle.write(json.dumps({"index": index, "rank": rank, **error_location(error)}) + "\n")
+            print(f"rank {rank}: cell {index} FAILED", flush=True)
+            continue
+        print(f"rank {rank}: cell {index} {time.perf_counter() - start:.0f} s", flush=True)
 
 
 # --- finalize --------------------------------------------------------------------------------
@@ -473,6 +536,10 @@ def finalize(args, config: dict[str, Any]) -> None:
         rows_path = report.out_dir / f"{report.name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_rows.csv"
         write_rows(rows_path, all_rows)
         print(f"Rows written to {P.relative(rows_path)}")
+    # Reached only when the report was written without error: the run is complete (launch/ reads this).
+    _write_json(args.run_dir / "finalized.json", {"report": report.name, "rows": str(rows_path),
+                                                  "cells": len(plan["cells"]), "config_hash": plan["config_hash"],
+                                                  "finished": datetime.now().isoformat(timespec="seconds")})
 
 
 def write_rows(path: Path, rows: list[dict[str, Any]]) -> None:
@@ -504,7 +571,7 @@ def verdict_command(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("prepare", "cell", "status", "finalize", "verdict"))
+    parser.add_argument("command", choices=("prepare", "cell", "status", "attempt", "work", "finalize", "verdict"))
     parser.add_argument("--cohort", choices=tuple(SCRIPTS), default="hrs")
     parser.add_argument("--profile", default="rerun")
     parser.add_argument("--stage", choices=(DEVELOPMENT, LOCKBOX), default=DEVELOPMENT)
@@ -513,6 +580,8 @@ def main() -> None:
     parser.add_argument("--tasks", nargs="*", help="prepare: a subset of the profile's tasks / conditions")
     parser.add_argument("--index", type=int, nargs="*", default=[], help="cell: plan indices to compute")
     parser.add_argument("--all", action="store_true", help="cell: every pending cell, in order")
+    parser.add_argument("--attempt", type=Path, help="attempt / work: the worker allocation's attempt directory")
+    parser.add_argument("--max-cells", type=int, help="attempt: compute at most this many (a timing run)")
     parser.add_argument("--rand-file", type=Path, default=P.RAND_HRS_FILE)
     parser.add_argument("--data-root", type=Path, default=P.BCS70_DIR)
     parser.add_argument("--report", nargs="*", default=[], help="verdict: lockbox reports")
@@ -524,7 +593,10 @@ def main() -> None:
         return
     args.run_dir = (args.run_dir or default_run_dir(args.cohort, args.profile, args.stage)).resolve()
     config = cohort_script(args.cohort).load_config(args.profile) if args.command == "prepare" else {}
-    {"prepare": prepare, "cell": cell, "status": status, "finalize": finalize}[args.command](args, config)
+    if args.attempt is not None:
+        args.attempt = args.attempt.resolve()
+    {"prepare": prepare, "cell": cell, "status": status, "attempt": attempt, "work": work,
+     "finalize": finalize}[args.command](args, config)
 
 
 if __name__ == "__main__":

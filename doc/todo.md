@@ -21,7 +21,7 @@ Pending, before any code:
 - [ ] **[owner]** HRS and BCS70 licences for EuroHPC (Q1, Q23): to check before any data moves.
 - [x] **[owner]** Records GRU: in the main run only (2026-12-14).
 - [x] **[owner]** Comparators fixed for all tasks: LightGBM cells and `elastic_net_cells`; a win needs both (2026-12-14).
-- [ ] **[owner]** BMRC first (2026-12-14): data location, account / partition, environment (see conductor).
+- [x] **[owner]** BMRC first (2026-12-14): data in `<parent>/pseudo_image_data/`; the launcher follows `aleatoric_luck`.
 
 Build, once those are settled:
 - [x] Lockbox split (ID hash in reports) and 5 × 10 development folds; the frozen-config-hash guard (`shared_design`).
@@ -32,10 +32,13 @@ Build, once those are settled:
       windows; new diabetes task (counts first); canvas profiles removed — *done*. Age-0 class: *decided 2026-12-14*, the image cell kept and the `birth_class` static dropped — done.
 - [x] CPU determinism (torch, LightGBM, and the elastic net's saga, seeded), fixed threads, per-cell sharding and a
       merge step (`06_rerun.py` `cell` / `finalize`); figure names with the time of day; learning-curve shares weighted
-      equally; ICI and calibration in the metrics. *Left for the conductor:* the clean-tree guard.
+      equally; ICI and calibration in the metrics; the clean-tree guard (`launch/`).
 - [ ] **[owner]** `make hrs-new-diabetes-counts`, then add `new_diabe` to the `rerun` profile's conditions if they allow.
 - [ ] Python 3.12 environment for BMRC (numpy 2.5 has no 3.11 wheel); run the suite under it.
-- [ ] The cluster conductor, BMRC first (Slurm arrays over task × repeat × fold); EuroHPC later.
+- [x] The cluster conductor, BMRC first (`run.sh`, `launch/`, from `aleatoric_luck`: one worker per core claiming cells
+      from a shared counter, resume, finalize once all are done); EuroHPC later (a site profile).
+- [ ] **[owner]** BMRC: confirm the Python 3.12 module name in `launch/profiles/bmrc.sh`; upload the data after the
+      licence check; a timing run (`--max-cells 4`), then development per cohort (`launch/README.md`).
 
 ---
 

@@ -3,7 +3,7 @@
 *Overwritten in place — this file holds only what is true now. History lives in
 [`decisions_shared.md`](decisions_shared.md).*
 
-**As of:** 2026-12-14 (D60: the rerun protocol decided; steps 1–5 built, the conductor next) · **Stage:** DGP built and self-checking; the pseudo-image CNN
+**As of:** 2026-12-14 (D60: the rerun protocol decided and built, conductor included; BMRC runs next) · **Stage:** DGP built and self-checking; the pseudo-image CNN
 pipeline (analysis 02) built and smoke-tested. No study model run has been made. Work has
 moved to HRS (2026-10-25): the HRS outcome models (CNN and RNN, chronic conditions and death) with activation maps (analysis 04) and
 the run-and-report protocol (D22) are built and tested on the fixture. Real runs through D34 are in
@@ -77,7 +77,7 @@ paper claims (question 12).
 | D57 | CNN pooling over bins (`architecture.pooling`: mean / masked_mean / attention, `age` term on the bins' ages); default stays mean; `pooling` profile on HRS death, depression, diabetes and BCS70 degree, Malaise, obesity against the records GRU. Run 2026-12-09 (ledger) | `method` |
 | D58 | Before the rerun: Grad-CAM dropped (EG only); EG references drawn from baselines who observed each cell (`attribution.reference: observed`, 200 baselines); the randomisation control keeps the prevalence intercept; label-control splits stratify on the shuffled labels; HRS profiles merge recursively; model names checked before any data; `eg_check` profile (6-year death, records / attention CNN / RNN, both controls every fold). Built, not run | `method` |
 | D59 | Before the rerun: network seeds from the arm's name (`network_seed`), not its place in the list; pattern O − E and gaps fold-paired only when the group meets `min_cell` in every fold, `oe_pooled` always; BCS70 life course: true saturated path model (15 terms) and one LRT on every complete case; subgroups/pathways inherit 200 baselines; map pass rule adopted (EG mass ratio < 0.2 in every fold; `eg_check` passes). Built, not run | `method` |
-| D60 | Rerun protocol: 15% household lockbox per task opened once; development 5 folds × 10 repeats; TPE search, 40 trials; all 16 tasks (+ new diabetes); every metric per task × repeat × fold × model; win/tie/loss fixed; image GRU (`rnn`) primary, attention CNN secondary, records GRU reference; benchmarks frozen; HRS death, BCS70 hypertension, age-0 class (static dropped, image cell kept) and degree windows fixed; CPU, deterministic, one job per fold; no simulation. Comparators LightGBM cells + `elastic_net_cells`, a win needs both; records GRU main run only; secondary analyses dev only, 10 repeats; BMRC first. Built (steps 1–5: `06_rerun.py`, `shared_design`, `shared_rerun`, the `rerun` profiles); conductor next | `method` |
+| D60 | Rerun protocol: 15% household lockbox per task opened once; development 5 folds × 10 repeats; TPE search, 40 trials; all 16 tasks (+ new diabetes); every metric per task × repeat × fold × model; win/tie/loss fixed; image GRU (`rnn`) primary, attention CNN secondary, records GRU reference; benchmarks frozen; HRS death, BCS70 hypertension, age-0 class (static dropped, image cell kept) and degree windows fixed; CPU, deterministic, one job per fold; no simulation. Comparators LightGBM cells + `elastic_net_cells`, a win needs both; records GRU main run only; secondary analyses dev only, 10 repeats; BMRC first. Built (steps 1–5: `06_rerun.py`, `shared_design`, `shared_rerun`, the `rerun` profiles, `run.sh` + `launch/`); BMRC runs next | `method` |
 
 ## 2. Ledger
 
