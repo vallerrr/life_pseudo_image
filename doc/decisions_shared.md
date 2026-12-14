@@ -2059,7 +2059,7 @@ differ; seeds < 2³¹), `tests/test_patterns.py` (a group short in one fold gets
 
 ## D60 — The rerun protocol: a household lockbox, 5 folds × 10 repeats, the image GRU as primary, data fixes, CPU determinism
 
-**Date:** 2026-12-14. **Status:** active (decided by the user; not built). Items marked *pending* are not decided.
+**Date:** 2026-12-14. **Status:** active; decided by the user and built 2026-12-14 (steps 1–6, see *Effect*); not yet run.
 **Builds on:** D22, D24, D29, D45, D48, D50, D53, D54, D56–D59. **Scope:** `04`, `05`; the simulation track (`02`, `03`)
 is not run (§ Simulation).
 
@@ -2084,8 +2084,8 @@ rerun moves to EuroHPC CPU nodes.
   repeated folds use the corrected resampled t (Nadeau–Bengio); lockbox intervals use a household bootstrap of the lockbox.
 * **Tasks.** All 16 outcomes, none archived: HRS diabetes, heart, cancer, 6-year death, new depression (D48), stroke,
   dementia, ever any ADL difficulty (D54); BCS70's 8 tasks (D50). Plus new diabetes (below) if its counts allow.
-* **Comparators.** Every benchmark's performance is reported. The comparator that defines a win is chosen from
-  development results and written down before the lockbox is opened, never after.
+* **Comparators.** Every benchmark's performance is reported. The comparators that define a win are fixed for every
+  task: **`lightgbm_cells` and `elastic_net_cells`**, and a win needs both (second and third rounds below).
 * **Win / tie / loss** (on the lockbox, primary network minus the chosen comparator, written now): **win** if the 95%
   interval lies above 0 on at least 2 tasks and below 0 on none; **tie** if the 90% interval lies within ±0.01 AUC on
   more than half the tasks; **loss** otherwise.
@@ -2100,7 +2100,8 @@ rerun moves to EuroHPC CPU nodes.
   mask and Δ at every step). Secondary: the CNN with **attention pooling, now its default** (D57). Reference: the
   records GRU (D53), which reads observed records with age and gap, no grid; it tests whether the grid costs anything.
   The mean-pooled CNN stays only in the `pooling` profile. Holm over the secondary networks.
-* **Network search** (adopted 2026-12-14): Optuna TPE, 40 trials per network and task, inner-fold log loss; width
+* **Network search** (adopted 2026-12-14): Optuna TPE, 40 trials per network in every cell (each development fold and lockbox seed tunes on its own
+  inner folds), inner-fold log loss; width
   or hidden {16, 32, 64}, GRU layers 1–2, dropout 0–0.4, AdamW weight decay 1e-6–1e-2 (log), learning rate
   1e-4–3e-3 (log), batch {128, 256, 512}, constant or cosine schedule, final-state or attention pooling, statics at
   the head or at every step, random cell masking {0, 0.1, 0.2}. One stopping criterion (loss); no SWA.

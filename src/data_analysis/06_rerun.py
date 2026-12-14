@@ -137,6 +137,8 @@ def plan_cells(data, design: Design, stage: str) -> list[Cell]:
 def prepare(args, config: dict[str, Any]) -> None:
     """Build and store each task's dataset and the plan; the report holds each task's counts and the split's."""
     run_dir = args.run_dir
+    if args.tasks:  # the subset is part of the recipe: a subset run's hash never opens the whole profile's lockbox
+        config = {**config, ("conditions" if args.cohort == "hrs" else "tasks"): list(args.tasks)}
     frozen = config_hash(config)
     if args.stage == LOCKBOX:
         require_frozen(config, args.frozen_hash)
@@ -391,11 +393,10 @@ def metric_rows(task: str, record: dict[str, Any], report: SecureReport) -> list
     return rows
 
 
-def development_gaps(records: list[dict[str, Any]], models: list[str]) -> dict[str, Any]:
+def development_gaps(records: list[dict[str, Any]], models: list[str], networks: list[str]) -> dict[str, Any]:
     """Each network minus each comparator, per metric, over repeat x fold: Nadeau-Bengio intervals."""
     n_train = float(np.mean([r["n_train"] for r in records]))
     n_test = float(np.mean([r["n_test"] for r in records]))
-    networks = [m for m in models if m not in BENCHMARKS and m not in COMPARATORS]
     out: dict[str, Any] = {}
     for network in networks:
         for comparator in COMPARATORS:
@@ -408,7 +409,8 @@ def development_gaps(records: list[dict[str, Any]], models: list[str]) -> dict[s
     return out
 
 
-def lockbox_section(data, cells: list[tuple[dict, dict]], models: list[str], design: Design) -> dict[str, Any]:
+def lockbox_section(data, cells: list[tuple[dict, dict]], models: list[str], networks: list[str],
+                    design: Design) -> dict[str, Any]:
     """The lockbox: each model's P(case) averaged over the seeds, its metrics, and each network's gap to each
     comparator with a household bootstrap."""
     development, lockbox = lockbox_split(data.y, data.household, task_key(data.condition, data.status_bin), design)
@@ -421,7 +423,6 @@ def lockbox_section(data, cells: list[tuple[dict, dict]], models: list[str], des
     out: dict[str, Any] = {"seeds": len(cells),
                            "metrics_seed_mean_p": {m: classification_metrics(y, p, flag_share=flag) for m, p in mean_p.items()},
                            "gaps": {}}
-    networks = [m for m in models if m not in BENCHMARKS and m not in COMPARATORS and m in mean_p]
     for network in networks:
         for comparator in COMPARATORS:
             if comparator in mean_p:
@@ -510,10 +511,10 @@ def finalize(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/maps", maps)
             report.add(f"{section}/maps_observers_min_repeat", observers)
             if stage == DEVELOPMENT:
-                gaps = development_gaps(records, models)
+                gaps = development_gaps(records, models, list(frozen["networks"]))
                 report.add(f"{section}/gaps", gaps)
             else:
-                box = lockbox_section(data, cells, models, design)
+                box = lockbox_section(data, cells, models, list(frozen["networks"]), design)
                 box = guarded_metrics(box, shown)
                 gaps = box.pop("gaps")
                 report.add(f"{section}/lockbox", box)

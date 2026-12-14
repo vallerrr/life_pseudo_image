@@ -173,3 +173,30 @@ def test_the_learning_curve_slope_weighs_every_share_the_same():
     through_means = np.polyfit(np.log2(np.array([0.25, 0.5, 1.0]) * 1000), means, 1)[0]
     assert weighted == pytest.approx(through_means)
     assert _ols_slope(x, y)["slope"] < weighted  # unweighted, the 100% point counted less
+
+
+def test_dementia_is_reported_but_left_out_of_the_lockbox_verdict():
+    gaps = {"hrs/diabe": _gap(0.01, 0.03, 0.012, 0.028), "hrs/death": _gap(0.002, 0.02, 0.004, 0.018),
+            "hrs/dementia": _gap(-0.09, -0.01, -0.08, -0.02)}
+    call = verdict(gaps)
+    assert call["verdict"] == "win" and call["tasks"] == 2 and call["descriptive_only"] == ["hrs/dementia"]
+    assert call["below_zero_95"] == []
+
+
+def test_extra_benchmarks_are_never_taken_for_networks():
+    a06 = _script("06_rerun.py")
+    models = ["lightgbm_cells", "elastic_net_cells", "lightgbm_static", "lightgbm_mask", "rnn", "cnn"]
+    metrics = {m: {"auc": 0.7, "average_precision": 0.3, "log_loss": 0.4, "brier": 0.1} for m in models}
+    records = [{"n_train": 800, "n_test": 200, "result": {"metrics": metrics}} for _ in range(3)]
+    gaps = a06.development_gaps(records, models, ["rnn", "cnn"])
+    assert sorted(gaps) == sorted(f"{n}-{c}" for n in ("rnn", "cnn") for c in COMPARATORS)
+
+
+def test_a_task_subset_is_part_of_the_config_hash(tmp_path):
+    def hash_of(*tasks):
+        run = tmp_path / ("_".join(tasks) or "all")
+        _run("prepare", "--profile", "smoke", "--rand-file", FIXTURE, *(("--tasks", *tasks) if tasks else ()),
+             "--run-dir", run, "--report-dir", tmp_path)
+        return json.loads((run / "plan.json").read_text())["config_hash"]
+
+    assert hash_of("diabe", "death") == hash_of() != hash_of("death")

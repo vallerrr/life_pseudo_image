@@ -24,6 +24,8 @@ PRIMARY = "rnn"  # the image GRU (D24, D60)
 COMPARATORS = ("lightgbm_cells", "elastic_net_cells")  # D60, third round: a win needs both
 GAP_METRICS = ("auc", "average_precision", "log_loss", "brier")  # gaps reported for each; the verdict reads AUC
 TIE_MARGIN = 0.01  # AUC
+# D60: dementia has ~33 lockbox cases, so its lockbox result is descriptive only: reported, never counted in the verdict.
+DESCRIPTIVE_ONLY = ("dementia",)
 LEVELS = (0.95, 0.90)
 
 
@@ -77,9 +79,12 @@ def household_bootstrap(y: np.ndarray, p_a: np.ndarray, p_b: np.ndarray, househo
     return out
 
 
-def verdict(intervals: dict[str, dict[str, Any]], margin: float = TIE_MARGIN) -> dict[str, Any]:
-    """D60's rule over tasks; ``intervals`` maps task -> an AUC gap with ``ci95`` and ``ci90``."""
-    usable = {t: g for t, g in intervals.items() if g.get("ci95") and g.get("ci90")}
+def verdict(intervals: dict[str, dict[str, Any]], margin: float = TIE_MARGIN,
+            descriptive: tuple[str, ...] = DESCRIPTIVE_ONLY) -> dict[str, Any]:
+    """D60's rule over tasks; ``intervals`` maps task (or ``cohort/task``) -> an AUC gap with ``ci95`` and ``ci90``.
+    Tasks named in ``descriptive`` are left out of every count, the tie denominator included."""
+    left_out = sorted(t for t in intervals if t.rsplit("/", 1)[-1] in descriptive)
+    usable = {t: g for t, g in intervals.items() if g.get("ci95") and g.get("ci90") and t not in left_out}
     above = sorted(t for t, g in usable.items() if g["ci95"][0] > 0)
     below = sorted(t for t, g in usable.items() if g["ci95"][1] < 0)
     within = sorted(t for t, g in usable.items() if -margin <= g["ci90"][0] and g["ci90"][1] <= margin)
@@ -90,7 +95,7 @@ def verdict(intervals: dict[str, dict[str, Any]], margin: float = TIE_MARGIN) ->
     else:
         call = "loss"
     return {"verdict": call, "tasks": len(usable), "above_zero_95": above, "below_zero_95": below,
-            f"within_{margin}_90": within}
+            f"within_{margin}_90": within, "descriptive_only": left_out}
 
 
 def overall(by_comparator: dict[str, dict[str, Any]]) -> str:

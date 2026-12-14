@@ -245,8 +245,8 @@ def build_chronic_dataset(
         status_wave = _last_true(usable & (bins == status_bin))
         label, unknown = _death_label(frame, iwstat, age_m, birth_year, status_wave, death_horizon_years)
         # D60: deaths with no RADAGE_M, labelled by the wave that reports them (before D60: unknown)
-        details["undated_deaths_labelled"] = int((_undated_death_within(frame, iwstat, status_wave, death_horizon_years)
-                                                  & ~np.isfinite(frame.values["radage_m"].to_numpy())).sum())
+        details["_undated_deaths"] = (_undated_death_within(frame, iwstat, status_wave, death_horizon_years)
+                                      & ~np.isfinite(frame.values["radage_m"].to_numpy()))  # counted once `keep` is known
         title = f"death within {death_horizon_years} years of an interview at"
         if death_full_follow_up:
             last_year = nominal_wave_year(ALL_WAVES[-1])
@@ -382,6 +382,8 @@ def build_chronic_dataset(
     first_bin = np.where(history[keep], bins[keep], N_BINS + 1).min(axis=1)
 
     static = static_matrix(frame, STATIC_SETS[static_set], _first_true(history), status_wave)[keep]
+    if condition == DEATH:  # the kept people only, like every other count here
+        details["undated_deaths_labelled"] = int((keep & details.pop("_undated_deaths")).sum())
     if condition == DEPRESSION:
         earlier = details.pop("_earlier_depression")
         either, both_answered = details.pop("_two_wave")

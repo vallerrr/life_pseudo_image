@@ -643,6 +643,7 @@ profiles:
   new_diabetes:
     conditions: [new_diabe]
     status_bin: 13
+    prediction_counts: true   # the exclusions and window-end detail of new_diabe, not only the counts table
   # Dementia at ages 82-84 (bin 17; 408 cases against 222 at 74-76), image ages 50-82 (16 bins).
   # The default CNN reaches 15 bins either side, so it gets one more dilation (reach 31, D13),
   # as canvas_test did; otherwise new_outcomes.

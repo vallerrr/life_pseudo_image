@@ -17,7 +17,7 @@ hold no rows. **Never read:** any `.dta` under `stata/`, or anything under `data
 Both are on the deny list in `.claude/settings.json`.
 
 **Status in this project:** dictionary, fixture and analysis 05 written and tested on the
-fixture (D50), **never run on the real files.** The dictionary is
+fixture (D50), and run on the real files by the owner since 2026-11 (D50–D59 reports in the ledger). The dictionary is
 [`shared_bcs70_variables.py`](../../src/utils/shared_bcs70_variables.py) and the tasks are
 [`shared_bcs70_tasks.py`](../../src/utils/shared_bcs70_tasks.py). The fixture is
 [`tests/fixtures/bcs70_fixture.py`](../../tests/fixtures/bcs70_fixture.py), and the entry point is

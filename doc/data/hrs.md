@@ -8,7 +8,8 @@ so the standard's default applies ([conventions §7](../00_project_conventions.m
 conservative reading, not a confirmed one; see *Settling the tier* below. Tracked as
 D07 and as open question 1 in [`STATE.md`](../STATE.md).
 
-**Status in this project:** ingestion written, **never run on the real file.**
+**Status in this project:** ingestion written and run on the real file by the owner (v1 from 2026-10, RAND v2 the
+default since D45); every analysis 04 report in the ledger comes from it. Originally
 [`src/utils/shared_hrs_ingest.py`](../../src/utils/shared_hrs_ingest.py) turns the RAND
 file into model-input arrays using the dictionary below; it has run only on the synthetic
 fixture [`tests/fixtures/rand_hrs_fixture.py`](../../tests/fixtures/rand_hrs_fixture.py),
@@ -188,7 +189,7 @@ Two more outcomes are read at the status interview the same way (`STATUS_LABELS`
   wave 1; RAND warns waves 2–3 are not fully comparable with later ones. `RwADL6A` adds toileting
   but is missing in wave 2H, so `RwADL5A` is used.
 
-**Death** is the ninth outcome (D25): death within `death_horizon_years` (default 10)
+**Death** is the ninth outcome (D25): death within `death_horizon_years` (default 6 since D48; 10 before)
 of the status interview, from `RADAGE_M`. A control must be known alive at the horizon
 (a later death date, interview, or `RwIWSTAT = 4` wave). A death with no `RADAGE_M` is a case
 when the wave first reporting it (`RwIWSTAT = 5`) proves it inside the horizon: it fell before

@@ -191,14 +191,16 @@ def launch_spec(args):
 # --- the shared dependency environment -------------------------------------------------------
 @contextmanager
 def environment_lock(environment):
+    """Exclusive across nodes: a POSIX record lock (``flock`` was node-local in the BMRC GPFS probe, see
+    slurm_submission._lock), so two cohorts' bootstrap jobs never build one environment at once."""
     import fcntl
     environment.parent.mkdir(parents=True, exist_ok=True)
-    with (environment.parent / (environment.name + ".env.lock")).open("a") as handle:  # a persistent inode
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    with (environment.parent / (environment.name + ".env.lock")).open("a+b") as handle:  # a persistent inode
+        fcntl.lockf(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.lockf(handle.fileno(), fcntl.LOCK_UN)
 
 
 def shared_env_root():

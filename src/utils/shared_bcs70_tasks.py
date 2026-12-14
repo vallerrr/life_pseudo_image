@@ -57,7 +57,7 @@ class Task:
 TASKS: dict[str, Task] = {t.name: t for t in (
     Task("obese_46", "obesity at 46 (measured BMI 30+)", "health", 46, 42, outcome="obese_46"),
     Task("diabetes_46", "diabetes at 46 (HbA1c 48+ or diagnosed)", "health", 46, 42, outcome="diabetes_46"),
-    Task("hypertension_46", "hypertension at 46 (measured)", "health", 46, 42, outcome="hypertension_46"),
+    Task("hypertension_46", "hypertension at 46 (measured or treated)", "health", 46, 42, outcome="hypertension_46"),
     Task("malaise_new_51", "new Malaise case at 51 (4+ of 9), not a case at 46", "health", 51, 46,
          outcome="malaise_case_51", free_of="malaise_case_46", free_from=46),
     Task("disabled_51", "disabled at 51 (Equality Act)", "health", 51, 46, outcome="disabled_51"),

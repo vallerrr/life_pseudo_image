@@ -164,6 +164,49 @@ are compared against. *Checked:* a short note of what was checked in the code.
 
 ---
 
+## P. Pre-BMRC audit (PI review, 2026-12-14)
+
+Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed tree, then 4 on BMRC.
+
+### Gate 1. Code and config (done 2026-12-14)
+- [x] `06_rerun.py`: networks are the config's `networks`, so `lightgbm_static` / `lightgbm_mask` get no gaps.
+- [x] Dementia left out of the lockbox verdict (`shared_rerun.DESCRIPTIVE_ONLY`), its metrics and intervals kept.
+- [x] `launch/experiment.py`: the environment lock is a POSIX record lock (`lockf`), not node-local `flock`.
+- [x] `--tasks` is part of the config hash, so a subset development run can never open the whole profile's lockbox.
+- [x] `new_diabetes` profile: `prediction_counts: true`.
+- [x] `undated_deaths_labelled` counts kept people only.
+- [x] Hygiene: `environment.yml` floors (scikit-learn ≥ 1.8, LightGBM ≥ 4.7); BCS70 hypertension title "measured or
+      treated". The fixture `.dta` and `.DS_Store` were already ignored and untracked.
+
+### Gate 2. Protocol calls (owner; before the config hash is frozen)
+- [ ] Lockbox seeds: `lockbox_seeds: 10` (P(case) averaged over 10 K = 5 ensembles) vs D60's "no extra seeds".
+- [ ] Expected Gradients on every development cell, or repeat 0 and the lockbox only (decide after the timing run).
+- [ ] Label-shuffle control: repeat 0, fold 0 only (now) or every fold of repeat 0 (D59's rule reads every fold).
+- [ ] Holm over the secondary networks (`cnn`, `records`): implement, or drop the line from D60.
+- [ ] Secondary analyses (stability, learning curve, subgroups, patterns, pathways, comparisons) still use pre-D60
+      5-fold splits with no lockbox isolation: do not run them under D60 until they use `shared_design`'s
+      development rows (decided: development only, 10 repeats; **not built**).
+- [ ] `new_diabe` in the `rerun` conditions (counts 2026-12-14: 5,598 kept, 529 cases at 74–76; qualifies).
+
+### Gate 3. Local real-data checks (owner)
+- [ ] `make bcs70-schema`, `make bcs70-counts`: the medication file loads; hypertension_46 cases above the
+      measured-only 1,396.
+- [ ] `make hrs-new-diabetes-counts` (now with the exclusion detail).
+- [ ] `make test`; commit; `git status --porcelain` empty.
+
+### Gate 4. Governance and BMRC pre-flight (owner)
+- [ ] Licence check (Q1, Q23); `chmod 700` (or the project group) on `<parent>/pseudo_image_data/`.
+- [ ] `module avail Python` against `launch/profiles/bmrc.sh`; `sinfo -h -N -p long -o "%c|%m|%Z"` for outlier nodes
+      (worker sizing takes the smallest node and does not filter by the constraint).
+- [ ] Dry run, then the 4-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
+      seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`; multi-node claiming.
+
+### Gate 5. Documentation (done 2026-12-14)
+- [x] D60 header, comparator bullet, TPE budget per cell; this file's A0/A1; `doc/data/` status headers and the
+      6-year death default; STATE's D55/D58/D59 status and test count.
+
+---
+
 ## A. Fine-tune the networks (next free decision id, proposed)
 
 Goal: see whether the CNN / RNN can beat the benchmarks once they are tuned properly,
@@ -184,36 +227,36 @@ Benchmarks stay as they are (decided 2026-12-01).
 - [x] **[owner] Map pass rule (D58).** *Adopted 2026-12-09 (D59): mass ratio < 0.2 in every fold; similarity reported only. `eg_check` passes.* Proposed: a control passes when its EG mass ratio is below 0.2 in
       every fold; similarity reported only (D14: a correct model keeps similarity 0.96–1.00). Decide
       before the `eg_check` report is read. If the maps fail, the rerun skips EG (5× the compute).
-- [x] **[owner] Shared-layer audit findings (2026-12-09).** *Decided 2026-12-14, D60: fix the HRS death label, BCS70 hypertension (medication) and the age-0 class (blank the image cell); complementary suppression pending (recommended: publication tables only).* Decide which to fix before the lockbox: complementary
+- [x] **[owner] Shared-layer audit findings (2026-12-09).** *Decided 2026-12-14, D60: fix the HRS death label, BCS70 hypertension (medication) and the age-0 class (first: blank the image cell; reversed the same day: the `birth_class` static dropped, the image cell kept); complementary suppression pending (recommended: publication tables only).* Decide which to fix before the lockbox: complementary
       suppression in report counts; HRS deaths with a death wave but no `RADAGE_M` left unknown;
       BCS70 measured hypertension ignores treatment; the age-0 class is both a static and an image cell.
-- [ ] **[owner]** *Mostly written 2026-12-14 (D60): lockbox, 5 × 10 development folds, win/tie/loss, image GRU primary, per-fit metrics. Left: confirm the search space and the trial budget.* Write the tuning decision: the search space, the trial budget, the lockbox and what counts
+- [x] **[owner]** *Written 2026-12-14 (D60): lockbox, 5 × 10 development folds, win/tie/loss, image GRU primary, per-fit metrics, the TPE search space and its 40-trial budget.* Write the tuning decision: the search space, the trial budget, the lockbox and what counts
       as a win, e.g. "network minus best benchmark > 0 with the fold-paired 95% interval
       above zero on the lockbox, on at least k of 13 tasks". Fixed before any result is read.
 - [x] **Lockbox power (2026-12-08).** *Decided 2026-12-14, D60: a 15% household lockbox on all 16 tasks; dementia's lockbox result descriptive only.* A 15% lockbox gives a paired-gap interval of roughly
       ±0.012 AUC on diabetes (dementia: ~33 cases), against effects of ±0.005. Prefer holding
       out *tasks* (tune on the five D48 outcomes; open once on stroke, ADL, dementia and the
       BCS70 tasks at full size) or nested CV on fresh outer seeds. Decide in the tuning decision.
-- [ ] **[build]** Lockbox split: hold out ~15% of households per cohort and task with a new
+- [x] **[build]** *Built 2026-12-14 (`shared_design`).* Lockbox split: hold out ~15% of households per cohort and task with a new
       seed (`StratifiedGroupKFold`-style, grouped by household); stored as an ID list hash in
       the report, never used for tuning or for choosing between variants.
-- [ ] **[build]** *D60: 5 outer folds × 10 repeats (each a new household partition), 3 inner folds.* Development folds: the remaining 85% gets fresh 5 × 3 folds with a new seed
+- [x] **[build]** *Built 2026-12-14 (`shared_design`): 5 outer folds × 10 repeats (each a new household partition), 3 inner folds.* Development folds: the remaining 85% gets fresh 5 × 3 folds with a new seed
       (the D29 seeds have been read in reports many times).
-- [ ] **[build]** A guard in code: the lockbox profile refuses to run unless a frozen config
+- [x] **[build]** *Built 2026-12-14 (`require_frozen`; `launch/` also checks for a finalized development run).* A guard in code: the lockbox profile refuses to run unless a frozen config
       hash is supplied, and writes that hash into the report.
 
 ### A1. Tier 1: cheap, likely closes the remaining deficits
 
 - [x] ~~**Records GRU as the main network** (D53)~~ *Replaced 2026-12-14, D60: the image GRU (`rnn`, D24) is
       primary, the attention CNN secondary, the records GRU a reference (does the grid cost anything).*
-- [ ] **Wider search** with Optuna / TPE, ~40–60 trials per task, scored by inner-fold log
+- [x] *Built 2026-12-14 (D60: 40 trials per network per cell, constant or cosine).* **Wider search** with Optuna / TPE, ~40–60 trials per task, scored by inner-fold log
       loss: width, GRU layers (1–2), dropout (0–0.4), weight decay (1e-6–1e-2), learning rate,
       batch size, cosine / one-cycle schedule, attention pooling vs final state, how statics
       enter (head vs every step).
 - [ ] **Seed ensembles**: 5–10 seeds per fold, average the probabilities. *Partly done by D56:
       every network is a 5-member K-fold ensemble (distinct folds and seeds). Left open: more
       members, or several seeds per fold.*
-- [ ] **Regularisation for sparse panels**: random cell masking during training (mask set
+- [x] *D60: random cell masking {0, 0.1, 0.2} built into the search; no SWA; one stopping criterion (loss).* **Regularisation for sparse panels**: random cell masking during training (mask set
       to 0), stochastic weight averaging, early stopping on inner AUC as well as loss.
 - [ ] Run on both cohorts (8 BCS70 tasks, 5 HRS outcomes); read dev results; then one
       lockbox run.
