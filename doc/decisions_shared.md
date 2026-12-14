@@ -2114,7 +2114,10 @@ rerun moves to EuroHPC CPU nodes.
 * **BCS70 hypertension_46:** a case is mean measured BP ≥ 140/90 **or** antihypertensive medication (age-46
   medication file, on disk).
 * **BCS70 age-0 class:** kept as the static `birth_class`; the age-0 cell of `social_class` is blanked in the image,
-  so childhood arms rewrite 5/10/16 only (D51's "only_0 ≈ none" was this double entry).
+  so childhood arms rewrite 5/10/16 only (D51's "only_0 ≈ none" was this double entry). *Reversed 2026-12-14 (the
+  user):* the image cell stays and the `birth_class` static is dropped, so D51's life course (class at 0/5/10/16)
+  and D55's patterns (manual-class accumulation, `class_fall` in 0–5) keep reading class at 0 from the image, and it
+  enters every model once. Childhood arms that rewrite age 0 now remove it entirely.
 * **degree_34 `logistic_windows`:** childhood windows [0, 6), [6, 11), [11, 17) (a misconfiguration, not tuning).
 * **New diabetes within 6 years** among people free of it at the status interview (as D48's new depression), after a
   counts check; it is the incident version that a trajectory claim (D41) needs.
@@ -2161,6 +2164,5 @@ and fixed threads (`shared_runtime`; the elastic net's saga solver is now seeded
 the design (`shared_design`); the `rerun` profiles of 04 and 05 (every benchmark plus `lightgbm_static` and
 `lightgbm_mask`; `rnn`, `cnn` with attention, `records`; the TPE search with AdamW); and `06_rerun.py` (`prepare`,
 `cell`, `status`, `finalize`, `verdict`), whose statistics are in `shared_rerun`. A cell recomputed in a fresh process
-gives bit-identical predictions and maps. Not built: blanking the BCS70 age-0 class cell (above), which would change
-D51's life course and D55's patterns (asked 2026-12-14). The A0 diagnostic question is closed: D56 was met on read folds (option a), and
+gives bit-identical predictions and maps. The BCS70 age-0 class: `birth_class` dropped from the statics, the image cell kept (above). The A0 diagnostic question is closed: D56 was met on read folds (option a), and
 the recipe is now frozen for development folds and the lockbox.

@@ -78,6 +78,7 @@ def test_the_rerun_profiles_fit_every_benchmark_and_the_three_networks():
         assert config["networks"]["cnn"]["architecture"]["pooling"] == "attention"
         assert config["rerun_design"]["repeats"] == 10 and config["outer_folds"] == 5
     assert len(a04.load_config("rerun")["conditions"]) == 8 and len(a05.load_config("rerun")["tasks"]) == 8
+    assert "birth_class" not in a05.load_config("rerun")["static_set"]  # D60 C3: class at 0 is the image's cell only
     assert a04.load_config("full")["networks"]["cnn"]["architecture"]["pooling"] == "attention"  # D60's default
     for config in (a04.load_config("pooling"), a05.load_config("pooling")):  # D57's comparison keeps its mean arm
         assert config["networks"]["cnn"]["architecture"]["pooling"] == "mean"

@@ -120,6 +120,8 @@ and the secure or sensitive files (9115, 8787, 9391, 9392).
   use the measured definition only. Also available, not used: `B10HGHBPD` (doctor-diagnosed).
 - **degree_34**'s manual life-course benchmark uses childhood windows [0, 6), [6, 11), [11, 17)
   (`benchmarks.windows_by_task`); the default windows gave it one.
+- **Class at birth** enters once, as the image's age-0 `social_class` cell; the `birth_class` static (the same
+  `BD1PSOC`) is no longer in analysis 05's `static_set` (D60, C3).
 
 ## Clock
 

@@ -5,7 +5,8 @@
 
 # Tasks (shared_bcs70_tasks.TASKS): health and social outcomes, each after its image.
 tasks: [obese_46, diabetes_46, hypertension_46, malaise_new_51, disabled_51, degree_34, not_working_51, benefits_51]
-static_set: [female, birth_class, mother_age, mother_left_school, maternal_smoking, birthweight, gestation]
+# D60 (C3): no `birth_class` -- class at 0 is the image's age-0 `social_class` cell, which stays, so it was in twice.
+static_set: [female, mother_age, mother_left_school, maternal_smoking, birthweight, gestation]
 
 # The manual life-course benchmark's windows, in years of age: childhood, young adult, midlife.
 benchmarks:
@@ -43,7 +44,7 @@ comparisons:
   lifecourse:                 # structured life course on parents' class at 0/5/10/16 (cheap)
     row: social_class
     disadvantaged: [0]        # manual / routine or not working
-    drop_statics: [birth_class]   # class at 0 is a hypothesis term here
+    drop_statics: [birth_class]   # class at 0 is a hypothesis term here (D60: no longer a static; kept for old runs)
 
 # Life patterns and predictability (D55; data_analysis_04_hrs_chronic_cnn_patterns): childhood risk factors carried
 # persistently, and sudden changes dated by the sweep where they are first seen, against each model's out-of-fold

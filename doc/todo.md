@@ -28,9 +28,8 @@ Build, once those are settled:
 - [x] Per-fit metric rows (AUC, AUPRC, log loss, Brier, ICI, calibration intercept and slope, F1 / precision / recall,
       hyperparameters, trial log); out-of-fold predictions kept in the blind directory only (`06_rerun.py`, rows CSV).
 - [x] TPE search for the networks (`search`, each network's `space`); attention pooling as the CNN default.
-- [ ] Data fixes: HRS death wave without `RADAGE_M`; BCS70 hypertension with medication; degree_34 childhood
-      windows; new diabetes task (counts first); canvas profiles removed — *done*. **Age-0 class cell blanked: not
-      done**, it changes D51's life course and D55's patterns (question to the owner, 2026-12-14).
+- [x] Data fixes: HRS death wave without `RADAGE_M`; BCS70 hypertension with medication; degree_34 childhood
+      windows; new diabetes task (counts first); canvas profiles removed — *done*. Age-0 class: *decided 2026-12-14*, the image cell kept and the `birth_class` static dropped — done.
 - [x] CPU determinism (torch, LightGBM, and the elastic net's saga, seeded), fixed threads, per-cell sharding and a
       merge step (`06_rerun.py` `cell` / `finalize`); figure names with the time of day; learning-curve shares weighted
       equally; ICI and calibration in the metrics. *Left for the conductor:* the clean-tree guard.
