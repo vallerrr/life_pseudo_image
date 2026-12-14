@@ -180,6 +180,41 @@ def test_vital_status_unknown_at_the_horizon_is_left_out() -> None:
     assert data.n == 0 and data.report["excluded"]["vital_status_unknown_at_horizon"] == 1
 
 
+def test_an_undated_death_counts_when_its_wave_proves_it_inside_the_horizon() -> None:
+    """D60: no RADAGE_M, but the wave first reporting the death bounds it. Status interview ended in 2012 (wave
+    11), horizon 6 years: a death reported in wave 13 (2016 fieldwork, before 2018) is a case; one reported in
+    wave 14 (2018 fieldwork, before 2020) may fall after 2018, so it stays unknown."""
+    status = {"age": 75, "r{w}iwendy": 2012}
+    two_waves = person({8: {"age": 70}, 11: status, 13: {"status": 5}, 14: {"status": 6}}, hhidpn=1010)
+    three_waves = person({8: {"age": 70}, 11: status, 14: {"status": 5}}, hhidpn=2010)
+    dated_late = person({8: {"age": 70}, 11: status, 13: {"status": 5}}, hhidpn=3010, radage_m=82 * 12)
+    frame = RandFrame.from_records([two_waves, three_waves, dated_late], columns=chronic_columns())
+    data = build_chronic_dataset(frame, "death", 13, death_horizon_years=6)
+    assert data.y.tolist() == [1, 0]  # the dated death keeps its date (82 > 81): a control
+    assert data.report["excluded"]["vital_status_unknown_at_horizon"] == 1
+    assert data.report["details"]["undated_deaths_labelled"] == 1
+
+
+def test_new_diabetes_is_a_first_report_within_three_waves_among_people_free_of_it() -> None:
+    """D60: free of diabetes at the status interview (wave 11, age 75); a "yes" in waves 12-14 is a case, a "no" at
+    wave 14 a control ("ever had" covers the waves between); diabetic now, no answer at 14, or a status interview
+    with fewer than 3 waves left are left out."""
+    w = lambda age, d=0: {"age": age, "diabe": d}  # noqa: E731
+    case = person({8: w(70), 11: w(75), 13: w(79, 1), 14: w(81, 1)}, hhidpn=1010)
+    control = person({8: w(70), 11: w(75), 14: w(81)}, hhidpn=2010)
+    prevalent = person({8: w(70), 11: w(75, 1), 14: w(81, 1)}, hhidpn=3010)
+    died = person({8: w(70), 11: w(75), 12: w(77), 13: {"status": 5}}, hhidpn=4010)
+    late = person({11: w(67), 14: w(75), 15: w(77, 1)}, hhidpn=5010, rabyear=1939)  # waves 15-17: past the file
+    frame = RandFrame.from_records([case, control, prevalent, died, late], columns=chronic_columns())
+    data = build_chronic_dataset(frame, "new_diabe", 13, image_through_status=True)
+    assert data.y.tolist() == [1, 0]
+    excluded = data.report["excluded"]
+    assert excluded["diabetic_at_status_interview"] == 1 and excluded["no_answer_at_window_end"] == 1
+    assert excluded["status_interview_too_late_for_full_follow_up"] == 1
+    assert data.report["details"]["window_end_missing"]["died"] == 1
+    assert data.X.shape[2] == 13  # the status interview is in the image, as for new depression
+
+
 # --- the prediction test: new depression, the status interview in the image, full follow-up ---
 def test_new_depression_is_cesd_4_plus_at_the_next_wave_among_people_under_4_now() -> None:
     w = lambda age, cesd: {"age": age, "r{w}cesd": cesd}  # noqa: E731
@@ -476,11 +511,12 @@ def test_image_variant_keeps_only_the_latest_value_of_each_row_and_drops_rows(fi
         image_variant(data, drop_rows=["not_a_row"])
 
 
-def test_the_canvas_no_bmi_latest_test_runs_on_the_fixture(fixture_path, tmp_path) -> None:
+def test_the_canvas_no_bmi_latest_variant_runs_on_the_fixture(fixture_path, tmp_path) -> None:
     spec = importlib.util.spec_from_file_location("a04", P.SRC_DIR / "data_analysis" / "04_hrs_chronic_cnn.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    smoke, config = module.load_config("smoke"), module.load_config("canvas_no_bmi_latest")
+    smoke, config = module.load_config("smoke"), module.load_config("canvas_no_bmi")
+    config["image_variant"] = {"drop_rows": ["bmi"], "latest_only": True}  # the dropped profile's variant (D60)
     config.update({k: smoke[k] for k in ("outer_folds", "inner_folds", "networks", "training", "benchmarks", "attribution")})
     config["networks"]["cnn"]["architecture"]["dilations"] = [1, 2, 4, 8]
     args = type("Args", (), {"rand_file": fixture_path, "report_dir": tmp_path, "debug": True,

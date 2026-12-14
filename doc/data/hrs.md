@@ -190,8 +190,17 @@ Two more outcomes are read at the status interview the same way (`STATUS_LABELS`
 
 **Death** is the ninth outcome (D25): death within `death_horizon_years` (default 10)
 of the status interview, from `RADAGE_M`. A control must be known alive at the horizon
-(a later death date, interview, or `RwIWSTAT = 4` wave). Anyone else is excluded and
-counted in the report as `vital_status_unknown_at_horizon`.
+(a later death date, interview, or `RwIWSTAT = 4` wave). A death with no `RADAGE_M` is a case
+when the wave first reporting it (`RwIWSTAT = 5`) proves it inside the horizon: it fell before
+1 January of that wave's nominal year + 2, and the status interview ended no earlier than
+1 January of its `RwIWENDY` (D60; at 6 years, deaths reported two waves later count, three waves
+later stay unknown; `details.undated_deaths_labelled`). Anyone else is excluded and counted in
+the report as `vital_status_unknown_at_horizon`.
+
+**New diabetes** (`new_diabe`, D60): no diabetes at the status interview, first reported at any of
+the next 3 waves (about 6 years); a control answered "no" at the third. Status interviews with
+fewer than 3 waves left in the file, and people with no answer at the third wave and no earlier
+"yes", are excluded. `make hrs-new-diabetes-counts` before it joins the rerun.
 
 ### Channels: `C = 12`, four per stream
 

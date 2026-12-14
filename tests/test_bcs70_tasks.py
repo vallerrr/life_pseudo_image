@@ -63,6 +63,23 @@ def test_degree_sees_childhood_only(written):
     assert "paid_work" not in data.channel_names and "qualification" not in data.channel_names
 
 
+def test_degree_gets_childhood_windows_in_the_life_course_benchmark(written):
+    """D60: the default windows leave degree_34 (image 0-16) one window; its own split childhood into three."""
+    import importlib.util
+
+    from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import window_features
+
+    spec = importlib.util.spec_from_file_location("bcs70_cnn", ROOT / "src" / "data_analysis" / "05_bcs70_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    windows = module.load_config("full")["benchmarks"]["windows_by_task"]["degree_34"]
+    _, table = written
+    data = build_task_dataset(table, TASKS["degree_34"])
+    rows = np.arange(data.n)
+    n_rows, n_static = data.X.shape[1], window_features(data, rows, []).shape[1]
+    assert window_features(data, rows, windows).shape[1] == 3 * n_rows + n_static
+
+
 def test_row_labels_read_the_label_sweep(written):
     _, table = written
     y = labels(table, TASKS["not_working_51"])

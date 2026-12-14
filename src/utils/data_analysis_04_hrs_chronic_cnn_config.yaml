@@ -525,21 +525,14 @@ profiles:
           causal: false
         grid: {width: [16, 32], lr: [0.0003, 0.001], weight_decay: [0.0001], dropout: [0.1]}
       rnn: *rnn_default
-  # Two more canvas tests (2026-11-10, D47). `image_variant` rewrites the image for
+  # A canvas test of the image itself (2026-11-10, D47). `image_variant` rewrites the image for
   # every model, same people, labels and folds as canvas_test, so each fold pairs with that run.
-  # latest_only: each row keeps only its latest observed value, in its own age bin (does the
-  # history add anything?). drop_rows: rows taken out of the image (is diabetes recognisable
-  # without BMI?). `run` command.
-  canvas_latest:
-    <<: *canvas_test
-    conditions: [diabe, hearte, cancre]
-    image_variant: {latest_only: true}
+  # drop_rows: rows taken out of the image (is diabetes recognisable without BMI?); latest_only (each row
+  # keeps only its latest observed value) is still supported. `run` command. The two latest_only profiles
+  # (canvas_latest, canvas_no_bmi_latest) were never run and were dropped (D60).
   canvas_no_bmi:
     <<: *canvas_test
     image_variant: {drop_rows: [bmi]}
-  canvas_no_bmi_latest:
-    <<: *canvas_test
-    image_variant: {drop_rows: [bmi], latest_only: true}
   # D38's time shuffles on the canvas (2026-11-10, D47). On the canvas the
   # latest wave is the label interview, so `person` also hides which values are current;
   # `history` shuffles only the earlier waves and keeps the latest in place, which is the test
@@ -592,6 +585,12 @@ profiles:
     status_bin: 13
     prediction_counts: true
     skip_benchmarks: [logistic_windows, elastic_net_cells, boosting_cells, lightgbm_summary]
+  # New diabetes (D60): free of it at the status interview, first reported within 3 waves (~6 years); the status
+  # interview in the image, as for death and new depression. `make hrs-new-diabetes-counts` first: D60 adds it to
+  # the rerun's tasks only if its counts allow.
+  new_diabetes:
+    conditions: [new_diabe]
+    status_bin: 13
   # Dementia at ages 82-84 (bin 17; 408 cases against 222 at 74-76), image ages 50-82 (16 bins).
   # The default CNN reaches 15 bins either side, so it gets one more dilation (reach 31, D13),
   # as canvas_test did; otherwise new_outcomes.

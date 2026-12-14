@@ -107,3 +107,20 @@ def test_a_missing_file_is_named(tmp_path):
     FILES["s51"].path(tmp_path).unlink()
     with pytest.raises(BCS70Error, match="SN 9347"):
         build_table(tmp_path)
+
+
+def test_hypertension_counts_antihypertensive_medication() -> None:
+    """D60: treated people are cases whatever their reading; an unused medicine or another BNF chapter is not."""
+    from utils.shared_bcs70_variables import BP_MEDICATION, _bp_medication
+
+    meds = pd.DataFrame({"bcsid": ["A", "B", "C", "D"], "b10drc4": [205.0, 204.0, 403.0, 202.0],
+                         "b10medbia": [1.0, 1.0, 1.0, 2.0]})
+    index = pd.Index(["A", "B", "C", "D", "E", "F"])
+    flag = _bp_medication(meds, index, np.array([True, True, True, True, True, False]))
+    assert flag[:5].tolist() == [1, 1, 0, 0, 0] and np.isnan(flag[5])
+    reading = {"B10BPSYSR2": [-1, 120, 150, 120, 120, 150], "B10BPSYSR3": [-1, 120, 150, 120, 120, 150],
+               "B10BPDIAR2": [-1, 70, 95, 70, 70, 95], "B10BPDIAR3": [-1, 70, 95, 70, 70, 95]}
+    cells = {k: np.array(v, dtype=float) for k, v in reading.items()} | {BP_MEDICATION: flag}
+    y = OUTCOMES["hypertension_46"].recode(cells)
+    # A: treated, no reading; B: treated, normal; C: high; D: unused diuretic, normal; E: normal; F: not in the file
+    assert y[:5].tolist() == [1, 1, 1, 0, 0] and y[5] == 1  # F's own high reading still counts

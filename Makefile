@@ -1,4 +1,4 @@
-.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-latest hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check bcs70-records
+.PHONY: all bcs70-fixture bcs70-smoke bcs70-schema bcs70-counts bcs70-run bcs70-comparisons bcs70-childhood bcs70-childhood-rows bcs70-format bcs70-images dgp test diagnostics cnn-smoke cnn-probe cnn-ablation cnn-architecture oracle hrs-fixture hrs-schema hrs-counts hrs-run hrs-images hrs-kernels hrs-stability hrs-learning-curve hrs-scaling hrs-subgroups hrs-pathways hrs-pathways-no-bmi hrs-outcomes hrs-outcomes-stability hrs-outcomes-learning-curve hrs-outcomes-scaling hrs-outcomes-subgroups hrs-outcomes-pathways hrs-b hrs-comparisons hrs-ages hrs-bmi-trajectory hrs-ses-order hrs-bmi-changers hrs-row-trajectory hrs-canvas-test hrs-canvas-no-bmi hrs-canvas-time-order hrs-format hrs-prediction-counts hrs-prediction-test clean hrs-new-outcomes-counts hrs-new-diabetes-counts hrs-new-outcomes hrs-new-outcomes-dementia-82 hrs-patterns bcs70-patterns hrs-pooling bcs70-pooling hrs-eg-check bcs70-records
 
 PYTHON ?= python
 
@@ -200,14 +200,10 @@ hrs-row-trajectory:
 hrs-canvas-test:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_test
 
-## Canvas tests of the image itself (D47): latest value of each row only (three
-## outcomes); diabetes without BMI; diabetes without BMI, latest values only.
-hrs-canvas-latest:
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_latest
-
+## A canvas test of the image itself (D47): diabetes without BMI. (The latest-value-only
+## profiles were never run and were dropped, D60.)
 hrs-canvas-no-bmi:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi
-	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile canvas_no_bmi_latest
 
 ## D38's time shuffles on the canvas (D47): the whole history, and the earlier waves only.
 hrs-canvas-time-order:
@@ -230,6 +226,10 @@ hrs-prediction-test:
 ## logistic_static/summary, lightgbm_snapshot/cells. Counts first (minutes), then the run.
 hrs-new-outcomes-counts:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py counts --profile new_outcomes
+
+## New diabetes within 3 waves (D60): counts first; the task joins the rerun only if they allow.
+hrs-new-diabetes-counts:
+	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py counts --profile new_diabetes
 
 hrs-new-outcomes:
 	$(PYTHON) src/data_analysis/04_hrs_chronic_cnn.py run --profile new_outcomes

@@ -196,7 +196,8 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
 
     timed("logistic_static", linear(static_features, lambda: LogisticRegression(max_iter=2000)))
     timed("logistic_summary", linear(summary_features, lambda: _ridge_cv(config, inner)))
-    windows = config["benchmarks"]["windows"]
+    # A task whose image covers one default window gets its own (D60: degree_34, image 0-16, childhood windows).
+    windows = config["benchmarks"].get("windows_by_task", {}).get(data.condition, config["benchmarks"]["windows"])
     timed("logistic_windows", linear(lambda d, r: window_features(d, r, windows), lambda: _ridge_cv(config, inner)))
 
     def elastic_net() -> np.ndarray:

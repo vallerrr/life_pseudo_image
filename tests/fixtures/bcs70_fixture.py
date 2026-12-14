@@ -462,7 +462,18 @@ def build_fixture(n: int = N_PEOPLE, seed: int = FIXTURE_SEED) -> Fixture:
     b.files["s46"]["B10BPDIAR3"] = np.where(third_gone & ~noread, -8.0, dbp["B10BPDIAR3"])
     s_mean = np.where(third_gone, sbp["B10BPSYSR2"], (sbp["B10BPSYSR2"] + sbp["B10BPSYSR3"]) / 2)
     d_mean = np.where(third_gone, dbp["B10BPDIAR2"], (dbp["B10BPDIAR2"] + dbp["B10BPDIAR3"]) / 2)
-    outcomes.loc[m46, "hypertension_46"] = np.where(noread, nan, ((s_mean >= 140) | (d_mean >= 90)).astype(float))
+    # Medicines at 46 (long, D60): 0-3 per person; an antihypertensive one (BNF 2.2/2.4/2.5/2.6) makes a case unless
+    # it was not used in the last 7 days (B10MEDBIA = 2), even with no reading.
+    ids46 = b.ids[m46]
+    med_rows, treated = [], np.zeros(k46, dtype=bool)
+    for i in range(k46):
+        for _ in range(int(rng.integers(0, 4))):
+            code = float(rng.choice([202, 204, 205, 206, 101, 403, 407, 212, -8]))
+            used = float(rng.choice([1, 1, 1, 2, -8]))
+            med_rows.append({"BCSID": ids46[i], "MEDANO": 1.0, "B10MEDBIA": used, "B10MEDBIC": 2.0, "B10DRC4": code})
+            treated[i] |= code in (202, 204, 205, 206) and used != 2
+    high = ~noread & ((s_mean >= 140) | (d_mean >= 90))
+    outcomes.loc[m46, "hypertension_46"] = np.where(high | treated, 1.0, np.where(noread, nan, 0.0))
     outcomes.loc[m46, "malaise_case_46"] = np.where(mal46 >= 0, (mal46 >= 4).astype(float), nan)
     m51 = b.members(51)
     outcomes.loc[m51, "malaise_case_51"] = np.where(mal51 >= 0, (mal51 >= 4).astype(float), nan)
@@ -509,6 +520,7 @@ def build_fixture(n: int = N_PEOPLE, seed: int = FIXTURE_SEED) -> Fixture:
         fixture.files[key] = pd.DataFrame({idcol: b.ids[b.members(members)], **cols})
     fixture.files["response"] = response
     fixture.files["activity"] = activity
+    fixture.files["s46_meds"] = pd.DataFrame(med_rows, columns=["BCSID", "MEDANO", "B10MEDBIA", "B10MEDBIC", "B10DRC4"])
     fixture.expected_rows = b.rows
     fixture.expected_statics = statics
     fixture.expected_outcomes = outcomes

@@ -10,6 +10,8 @@ static_set: [female, birth_class, mother_age, mother_left_school, maternal_smoki
 # The manual life-course benchmark's windows, in years of age: childhood, young adult, midlife.
 benchmarks:
   windows: [[0, 17], [17, 35], [35, 60]]
+  windows_by_task:            # D60: degree_34's image ends at 16, so the default leaves it one window
+    degree_34: [[0, 6], [6, 11], [11, 17]]
 
 # The kernels reach the whole image either way: at most 10 sweep columns (0-46).
 

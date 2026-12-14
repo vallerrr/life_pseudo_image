@@ -71,6 +71,13 @@ DEATH = "death"
 # status interview, and CESD_CUT or more at the next wave's interview. RwCESD [335], 0-8, waves 2+.
 DEPRESSION = "depression"
 CESD_CUT = 4
+# New diabetes (D60), the incident version a trajectory claim needs (D41): no diabetes (RwDIABE 0) at the status
+# interview, and a first "yes" at any of the next NEW_DIABETES_WAVES waves' interviews (about 6 years). A control
+# answered "no" at the last of them: RwDIABE is "ever had", so that "no" covers the waves between. A status
+# interview with fewer waves left in the file is too late; anyone not answering at the window's last wave without
+# an earlier "yes" (died, not interviewed) is unknown and left out, as for new depression.
+NEW_DIABETES = "new_diabe"
+NEW_DIABETES_WAVES = 3
 
 @dataclass(frozen=True)
 class StatusLabel:
@@ -100,7 +107,7 @@ STATUS_LABELS = {
 }
 # Everything the builder can label: the conditions, death within a horizon, new depression,
 # and the status labels.
-OUTCOMES = (*CONDITIONS, DEATH, DEPRESSION, *STATUS_LABELS)
+OUTCOMES = (*CONDITIONS, DEATH, DEPRESSION, NEW_DIABETES, *STATUS_LABELS)
 # The outcomes read at the status interview from one RAND column: label text by code.
 STATUS_OUTCOMES = {**CONDITIONS, **{k: v.label for k, v in STATUS_LABELS.items()}}
 ALIVE_NOT_INTERVIEWED = 4  # RwIWSTAT [75]
@@ -118,7 +125,7 @@ def chronic_columns(conditions: tuple[str, ...] | list[str] = OUTCOMES, channel_
     columns = list(required_columns(CHANNEL_SETS[channel_set]))
     columns += [c for c in static_columns() if c not in columns]
     for condition in [c for c in conditions if c not in (DEATH, DEPRESSION)]:
-        stem, waves = _status_source(condition)
+        stem, waves = _status_source("diabe" if condition == NEW_DIABETES else condition)
         columns += [c for c in (stem.format(w=w) for w in waves) if c not in columns]
     if DEPRESSION in conditions:
         columns += [c for c in (f"r{w}cesd" for w in CESD_WAVES) if c not in columns]
@@ -206,7 +213,7 @@ def build_chronic_dataset(
         raise HRSIngestError(f"outcome must be one of {list(OUTCOMES)}, got {condition!r}")
     # A condition is labelled AT the status interview, so that interview never enters its image
     # (it would hold the answer); only the outcomes that come after it can see it (D48).
-    image_through_status = image_through_status and condition in (DEATH, DEPRESSION)
+    image_through_status = image_through_status and condition in (DEATH, DEPRESSION, NEW_DIABETES)
     if not 2 <= status_bin <= N_BINS:
         raise HRSIngestError(f"status_bin must be in 2..{N_BINS}, got {status_bin}")
     channels = CHANNEL_SETS[channel_set]
@@ -231,10 +238,15 @@ def build_chronic_dataset(
     too_late = np.zeros(n_file, dtype=bool)
     depressed_now = np.zeros(n_file, dtype=bool)
     no_next = np.zeros(n_file, dtype=bool)
+    diabetic_now = np.zeros(n_file, dtype=bool)
+    no_window_end = np.zeros(n_file, dtype=bool)
 
     if condition == DEATH:
         status_wave = _last_true(usable & (bins == status_bin))
         label, unknown = _death_label(frame, iwstat, age_m, birth_year, status_wave, death_horizon_years)
+        # D60: deaths with no RADAGE_M, labelled by the wave that reports them (before D60: unknown)
+        details["undated_deaths_labelled"] = int((_undated_death_within(frame, iwstat, status_wave, death_horizon_years)
+                                                  & ~np.isfinite(frame.values["radage_m"].to_numpy())).sum())
         title = f"death within {death_horizon_years} years of an interview at"
         if death_full_follow_up:
             last_year = nominal_wave_year(ALL_WAVES[-1])
@@ -267,6 +279,32 @@ def build_chronic_dataset(
         wave2 = np.where((next_wave >= 0) & (next_wave + 1 < n_waves), next_wave + 1, -1)
         second = _pick(cesd, wave2)
         details["_two_wave"] = (np.fmax(next_cesd, second) >= CESD_CUT, ~np.isnan(next_cesd) & ~np.isnan(second))
+    elif condition == NEW_DIABETES:
+        status = np.where(usable, status_matrix(frame, "diabe"), np.nan)
+        status_wave = _last_true(usable & (bins == status_bin) & ~np.isnan(status))
+        diabetic_now = (status_wave >= 0) & (_pick(status, status_wave) == 1)
+        n_waves = iwstat.shape[1]
+        end_wave = np.where(status_wave >= 0, status_wave + NEW_DIABETES_WAVES, -1)
+        too_late = (status_wave >= 0) & (end_wave >= n_waves)
+        window = (wave_index > status_wave[:, None]) & (wave_index <= end_wave[:, None])
+        reported = (window & (status == 1)).any(axis=1)
+        free_at_end = _pick(status, np.where(end_wave < n_waves, end_wave, -1)) == 0
+        label = np.where(reported, 1.0, np.where(free_at_end, 0.0, np.nan))
+        no_window_end = (status_wave >= 0) & ~too_late & np.isnan(label)
+        unknown = np.zeros(n_file, dtype=bool)
+        title = f"diabetes first reported within {NEW_DIABETES_WAVES} waves, not at the interview at"
+        end_stat = _pick(iwstat, np.where(end_wave < n_waves, end_wave, -1))
+        missing = (status_wave >= 0) & ~diabetic_now & no_window_end
+        died_in_window = (window & np.isin(iwstat, DIED)).any(axis=1)
+        details["window_end_missing"] = {
+            "died": int((missing & died_in_window).sum()),
+            "alive_not_interviewed": int((missing & ~died_in_window & (end_stat == ALIVE_NOT_INTERVIEWED)).sum()),
+            "interviewed_no_answer": int((missing & ~died_in_window & (end_stat == RESPONDED)).sum()),
+            "other": int((missing & ~died_in_window
+                          & ~np.isin(end_stat, (ALIVE_NOT_INTERVIEWED, RESPONDED))).sum()),
+        }
+        details["full_follow_up"] = {"window_waves": NEW_DIABETES_WAVES,
+                                     "last_status_wave_year": nominal_wave_year(ALL_WAVES[-1 - NEW_DIABETES_WAVES])}
     else:
         status = status_matrix(frame, condition)
         status_wave = _last_true(usable & (bins == status_bin) & ~np.isnan(status))
@@ -318,10 +356,13 @@ def build_chronic_dataset(
         "no_interview_in_status_bin": status_wave < 0,
         "birth_year_or_sex_missing": np.isnan(birth_year) | np.isnan(sex),
         "no_interview_before_status_bin": ~before.any(axis=1),
-        **({"status_interview_too_late_for_full_follow_up": too_late} if condition == DEATH and death_full_follow_up else {}),
+        **({"status_interview_too_late_for_full_follow_up": too_late}
+           if (condition == DEATH and death_full_follow_up) or condition == NEW_DIABETES else {}),
         "vital_status_unknown_at_horizon": unknown,
         **({"depressed_at_status_interview": depressed_now, "no_cesd_at_next_interview": no_next}
            if condition == DEPRESSION else {}),
+        **({"diabetic_at_status_interview": diabetic_now, "no_answer_at_window_end": no_window_end}
+           if condition == NEW_DIABETES else {}),
     }
     excluded = np.zeros(n_file, dtype=bool)
     exclusions = {}
@@ -351,7 +392,8 @@ def build_chronic_dataset(
                                       "controls": int((at_risk & ~either & both_answered).sum())}
     report = {
         "condition": condition,
-        "label": {DEATH: f"death within {death_horizon_years} years", DEPRESSION: f"CES-D {CESD_CUT}+ at the next wave"}
+        "label": {DEATH: f"death within {death_horizon_years} years", DEPRESSION: f"CES-D {CESD_CUT}+ at the next wave",
+                  NEW_DIABETES: f"diabetes first reported within {NEW_DIABETES_WAVES} waves"}
         .get(condition, STATUS_OUTCOMES.get(condition)),
         "title": title,
         "death_horizon_years": death_horizon_years if condition == DEATH else None,
@@ -402,10 +444,18 @@ def _death_label(
     frame: RandFrame, iwstat: np.ndarray, age_m: np.ndarray, birth_year: np.ndarray,
     status_wave: np.ndarray, horizon_years: int,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """(1 = died within the horizon / 0 = known alive at it, NaN otherwise; unknown mask)."""
+    """(1 = died within the horizon / 0 = known alive at it, NaN otherwise; unknown mask).
+
+    A death without an age (``RADAGE_M`` missing) still counts when the wave that first reports it
+    (``RwIWSTAT = 5``) proves it fell inside the horizon (D60): it happened before that wave's fieldwork
+    ended, so before 1 January of the wave's nominal year + 2, and the status interview ended no earlier
+    than 1 January of its ``RwIWENDY``. At 6 years that takes deaths first reported two waves after the
+    status interview; one reported three waves after stays unknown.
+    """
     death_m = frame.values["radage_m"].to_numpy()
     horizon_m = _pick(age_m, status_wave) + 12 * horizon_years
     died = np.isfinite(death_m) & (death_m <= horizon_m)
+    died |= _undated_death_within(frame, iwstat, status_wave, horizon_years) & ~np.isfinite(death_m)
     later = np.arange(iwstat.shape[1])[None, :] > status_wave[:, None]
     interviewed_past = (iwstat == RESPONDED) & (age_m >= horizon_m[:, None])
     nominal_age_m = (np.array([nominal_wave_year(w) for w in ALL_WAVES])[None, :] - birth_year[:, None]) * 12
@@ -415,6 +465,21 @@ def _death_label(
     )
     label = np.where(died, 1.0, np.where(alive, 0.0, np.nan))
     return label, (status_wave >= 0) & np.isnan(label)
+
+
+def _undated_death_within(frame: RandFrame, iwstat: np.ndarray, status_wave: np.ndarray,
+                          horizon_years: int) -> np.ndarray:
+    """True where the first wave after the status interview to report a death (``RwIWSTAT = 5``) proves it
+    fell within ``horizon_years`` of that interview, whatever ``RADAGE_M`` says (the caller keeps dated deaths
+    on their date)."""
+    n_waves = iwstat.shape[1]
+    later = np.arange(n_waves)[None, :] > status_wave[:, None]
+    reported = later & (iwstat == DIED[0])
+    wave = np.where(reported.any(axis=1), reported.argmax(axis=1), -1)
+    nominal = np.array([nominal_wave_year(w) for w in ALL_WAVES], dtype=float)
+    status_end_year = _pick(_wave_matrix(frame, "r{w}iwendy"), status_wave)
+    latest_death_year = np.where(wave >= 0, nominal[np.maximum(wave, 0)] + 2, np.nan)  # exclusive bound
+    return (status_wave >= 0) & (wave >= 0) & (latest_death_year - status_end_year <= horizon_years)
 
 
 # --- the canvas design: counts only (2026-11-09, before a decision) -------------------

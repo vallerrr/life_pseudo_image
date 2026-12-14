@@ -109,6 +109,18 @@ and the secure or sensitive files (9115, 8787, 9391, 9392).
   against about 0.16-0.21 later; it is a different instrument, and the networks scale it per sweep.
   Gestation is missing for 23% of each task's sample.
 
+## Label changes after the D56-D59 runs (D60, 2026-12-14)
+
+- **hypertension_46** is a case at a mean of readings 2–3 of 140+ systolic or 90+ diastolic, **or**
+  on an antihypertensive medicine: any row of `bcs_age46_medication` (SN 8547, long, one row per
+  medicine) with BNF subchapter `B10DRC4` 2.2 diuretics, 2.4 beta-blockers, 2.5 hypertension and
+  heart failure or 2.6 nitrates and calcium-channel blockers, unless "not used in the last 7 days"
+  (`B10MEDBIA = 2`). The subchapter does not split nitrates (2.6.1) from calcium-channel blockers
+  (2.6.2). A treated person is a case even without a reading. The ledger's hypertension_46 rows
+  use the measured definition only. Also available, not used: `B10HGHBPD` (doctor-diagnosed).
+- **degree_34**'s manual life-course benchmark uses childhood windows [0, 6), [6, 11), [11, 17)
+  (`benchmarks.windows_by_task`); the default windows gave it one.
+
 ## Clock
 
 One birth cohort, so age, sweep and calendar year coincide. The time axis is age at the sweep

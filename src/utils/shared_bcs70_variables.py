@@ -81,6 +81,7 @@ FILES: dict[str, SourceFile] = {
     "s42": SourceFile(7473, "stata13", "bcs70_2012_flatfile"),
     "s42_dv": SourceFile(7473, "stata13", "bcs70_2012_derived"),
     "s46": SourceFile(8547, "stata13", "bcs_age46_main"),
+    "s46_meds": SourceFile(8547, "stata13", "bcs_age46_medication"),  # long: one row per medicine (D60)
     "s51": SourceFile(9347, "stata13", "bcs11_age51_main"),
 }
 ID = "bcsid"  # compared case-insensitively
@@ -366,6 +367,15 @@ ACTIVITY_COLUMNS = ("jstcmc", "jendcmc", "jactiv", "j8nssec", "j91sc", "lstswcmc
     f"intcmc{s:02d}" for s in ACTIVITY_SWEEP_OF_AGE.values())
 IMAGE_ROWS = ROW_NAMES + ("paid_work",)  # the image's row order
 
+# Medicines at 46 (SN 8547, long; D60): one row per medicine, coded by BNF subchapter (B10DRC4). Antihypertensive:
+# 2.2 diuretics, 2.4 beta-blockers, 2.5 hypertension and heart failure, 2.6 nitrates and calcium-channel blockers
+# (the subchapter does not split 2.6.1 from 2.6.2). A medicine counts unless it was "not used in the last 7 days"
+# (B10MEDBIA = 2). The per-person flag is a derived column of the s46 frame, never read from a file.
+ANTIHYPERTENSIVE_BNF = (202, 204, 205, 206)
+MEDICATION_COLUMNS = ("b10drc4", "b10medbia")
+BP_MEDICATION = "BP_MEDICATION"
+DERIVED_COLUMNS = {"s46": (BP_MEDICATION,)}
+
 # --- statics -------------------------------------------------------------------------
 STATICS: dict[str, Cell] = {
     "female": Cell("response", ("sex",), cat("sex", {1: 0, 2: 1}), "birth sex; 3 not known"),
@@ -393,9 +403,12 @@ _DBP = _mean_of(("B10BPDIAR2", "B10BPDIAR3"), 30, 160)
 
 
 def _hypertension(c):
+    """A case: mean of readings 2-3 at 140+ systolic or 90+ diastolic, or an antihypertensive medicine (D60)."""
     s, d = _SBP(c), _DBP(c)
-    high = (s >= 140) | (d >= 90)
-    return np.where(np.isfinite(s) & np.isfinite(d), high.astype(float), np.nan)
+    measured = np.isfinite(s) & np.isfinite(d)
+    high = measured & ((s >= 140) | (d >= 90))
+    treated = c[BP_MEDICATION] == 1
+    return np.where(high | treated, 1.0, np.where(measured & (c[BP_MEDICATION] == 0), 0.0, np.nan))
 
 
 def _diabetes(c):
@@ -408,8 +421,9 @@ OUTCOMES: dict[str, Cell] = {
     "obese_46": Cell("s46", ("BD10MBMI",), lambda c: np.where(np.isfinite(v := num("BD10MBMI", 10, 70)(c)), (v >= 30).astype(float), np.nan),
                      "nurse-measured BMI 30+"),
     "diabetes_46": Cell("s46", ("B10HBA1C", "B10DIABD"), _diabetes, "HbA1c 48+ mmol/mol or doctor-diagnosed"),
-    "hypertension_46": Cell("s46", ("B10BPSYSR2", "B10BPSYSR3", "B10BPDIAR2", "B10BPDIAR3"), _hypertension,
-                            "mean of readings 2-3: systolic 140+ or diastolic 90+"),
+    "hypertension_46": Cell("s46", ("B10BPSYSR2", "B10BPSYSR3", "B10BPDIAR2", "B10BPDIAR3", BP_MEDICATION),
+                            _hypertension, "mean of readings 2-3: systolic 140+ or diastolic 90+, or antihypertensive "
+                                           "medication (D60)"),
     "malaise_case_46": Cell("s46", ("BD10MAL",), lambda c: np.where(np.isfinite(v := num("BD10MAL", 0, 9)(c)), (v >= 4).astype(float), np.nan)),
     "malaise_case_51": Cell("s51", ("bd11mal",), lambda c: np.where(np.isfinite(v := num("bd11mal", 0, 9)(c)), (v >= 4).astype(float), np.nan)),
     "disabled_51": Cell("s51", ("bd11diseq",), cat("bd11diseq", {0: 0, 1: 1}), "Equality Act definition"),
@@ -425,10 +439,12 @@ def norm(name: str) -> str:
 
 def required_columns() -> dict[str, list[str]]:
     """File key -> columns read from it (normalised by ``norm``), the identifier first."""
-    need: dict[str, set[str]] = {"response": {"sex", *RESPONSE_COLUMNS}, "activity": set(ACTIVITY_COLUMNS)}
+    need: dict[str, set[str]] = {"response": {"sex", *RESPONSE_COLUMNS}, "activity": set(ACTIVITY_COLUMNS),
+                                 "s46_meds": set(MEDICATION_COLUMNS)}
     cells = [c for r in ROWS for c in r.cells.values()] + list(STATICS.values()) + list(OUTCOMES.values())
     for cell in cells:
-        need.setdefault(cell.file, set()).update(norm(k) for k in cell.columns)
+        derived = {norm(k) for k in DERIVED_COLUMNS.get(cell.file, ())}
+        need.setdefault(cell.file, set()).update(norm(k) for k in cell.columns if norm(k) not in derived)
     return {f: [ID] + sorted(cols) for f, cols in need.items()}
 
 
@@ -502,6 +518,16 @@ def _activity_rows(frame: pd.DataFrame, index: pd.Index) -> dict[str, np.ndarray
     return out
 
 
+def _bp_medication(frame: pd.DataFrame, index: pd.Index, in_sweep: np.ndarray) -> np.ndarray:
+    """1 if any of a person's medicines at 46 is antihypertensive (``ANTIHYPERTENSIVE_BNF``) and not reported unused
+    in the last 7 days, 0 for everyone else in the age-46 file (no medicines, or none of these), NaN outside it."""
+    code = frame["b10drc4"].to_numpy(float)
+    used = frame["b10medbia"].to_numpy(float) != 2
+    hits = frame.loc[np.isin(code, ANTIHYPERTENSIVE_BNF) & used, ID]
+    flag = index.isin(hits).astype(float)
+    return np.where(in_sweep, flag, np.nan)
+
+
 def build_table(root: Path | None = None) -> BCS70Table:
     """Read every file the dictionary names and return the aligned table. Reads rows: blind source."""
     need = required_columns()
@@ -514,6 +540,7 @@ def build_table(root: Path | None = None) -> BCS70Table:
     dead_by = np.maximum.accumulate(outcome_codes == DEAD, axis=1)
 
     activity = frames.pop("activity")
+    medication = frames.pop("s46_meds")
     by_file = {}
     for key, frame in frames.items():
         dup = int(frame[ID].duplicated().sum())
@@ -521,6 +548,7 @@ def build_table(root: Path | None = None) -> BCS70Table:
             raise BCS70Error(f"{key}: {dup} duplicated identifiers in a one-row-per-person file")
         by_file[key] = frame.set_index(ID).reindex(index)
     in_file = pd.DataFrame({k: index.isin(frames[k][ID]) for k in frames}, index=index)
+    by_file["s46"][norm(BP_MEDICATION)] = _bp_medication(medication, by_file["s46"].index, in_file["s46"].to_numpy())
 
     rows = np.full((n, len(IMAGE_ROWS), N_SWEEPS), np.nan)
     for r, row in enumerate(ROWS):
