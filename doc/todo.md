@@ -10,6 +10,155 @@ Legend: **[owner]** needs a human decision or document; **[run]** a script the u
 
 ---
 
+## X. D60 rerun: pending decisions, then the build (2026-12-14)
+
+Pending, before any code:
+- [x] **[owner]** Network search space and budget: TPE, 40 trials (adopted 2026-12-14).
+- [x] **[owner]** 10 seeds = 10 repeated household partitions, one seed per repeat for split and networks (2026-12-14).
+- [x] **[owner]** One lockbox per task, stratified on its label (2026-12-14).
+- [x] **[owner]** Secondary analyses on development data only, all 10 repeats on the cluster (2026-12-14).
+- [x] **[owner]** `history`-shuffle caveat kept; complementary suppression for publication only (2026-12-14).
+- [ ] **[owner]** HRS and BCS70 licences for EuroHPC (Q1, Q23): to check before any data moves.
+- [x] **[owner]** Records GRU: in the main run only (2026-12-14).
+- [ ] **[owner]** Comparators fixed for all tasks: LightGBM cells and a logistic regression (2026-12-14). Left: which
+      logistic (`logistic_summary`, `elastic_net_cells`, or a new one on records), and whether a win needs both.
+- [ ] **[owner]** BMRC first (2026-12-14): data location, account / partition, environment (see conductor).
+
+Build, once those are settled:
+- [ ] Lockbox split (ID hash in reports) and 5 × 10 development folds; the frozen-config-hash guard.
+- [ ] Per-fit metric rows (AUC, AUPRC, log loss, Brier, ICI, calibration intercept and slope, F1 / precision / recall,
+      hyperparameters, trial log); out-of-fold predictions kept in the blind directory only.
+- [ ] TPE search for the networks; attention pooling as the CNN default.
+- [ ] Data fixes: HRS death wave without `RADAGE_M`; BCS70 hypertension with medication; age-0 class cell blanked;
+      degree_34 childhood windows; new diabetes task (counts first); canvas profiles removed.
+- [ ] CPU determinism (torch, LightGBM), fixed threads, `--fold` / `--repeat` sharding and a merge step, clean-tree
+      guard, figure names with the time of day; learning-curve 100% share weighted equally; ICI and slope in run reports.
+- [ ] The cluster conductor, BMRC first (Slurm arrays over task × repeat × fold); EuroHPC later.
+
+---
+
+## R. Code review fixes (verified against the code 2026-12-08)
+
+Do the high-priority items before any section A tuning run: they change what the networks
+are compared against. *Checked:* a short note of what was checked in the code.
+
+### R1. High priority: can change headline results
+
+- [x] **[build] Networks lose 20% of their training data.** *Done 2026-12-08, D56: a K-fold
+      ensemble per network fit (every household trains K − 1 members and stops one), tuning
+      early-stops on the inner validation fold, and `inner_predictions` fits ensembles. Not
+      yet run on real data (A0 decides when). The analysis 02 `_fit_on` part is in D below.* `_fit_network` holds out
+      `early_stop_fraction: 0.2` of households for early stopping and never refits on the
+      full fold, while the benchmarks refit on 100% of the outer training fold. Inside
+      `tune()` the 3 inner folds cut this again to 2/3 × 0.8 = 53.3%. The same applies to
+      `_fit_on` in `02_pseudo_image_cnn_job.py` (`train_test_split`). Fix: refit on the whole
+      fold for the best epoch count. Also decouple D40 `inner_predictions`: networks lose
+      the 20% there too, while LightGBM refits on the whole inner part, so stack weights lean
+      toward LightGBM.
+      *Checked:* `data_analysis_04_hrs_chronic_cnn.py` `_split_for_stopping`/`_fit_network`/`tune`;
+      `_comparisons.py` `inner_predictions`.
+- [x] **[build] Plain mean pooling over bins** *Built 2026-12-08, D57: `pooling` (masked_mean,
+      attention) and `age` options for both conv heads, tested as arms in `make hrs-pooling` /
+      `make bcs70-pooling`; the default is unchanged. Run 2026-12-09 (ledger): attention halves the CNN's HRS death gap to the GRU, age adds ≤ 0.002, BCS70 unchanged. Default decision: with A1's network choice.* in `PseudoImageClassifier.head_from` and
+      `KernelNet.head_from` (`.mean(dim=2)`): observed and empty bins are averaged equally
+      and nothing encodes age position, so recency is lost (HRS death and depression,
+      BCS70). Test masked attention pooling and/or a normalised age-coordinate plane. A1
+      lists attention pooling only for the GRU, so this extends it to the CNN.
+- [x] **[build] Grad-CAM is not valid for `PseudoImageClassifier`.** *Dropped from the design 2026-12-09, D58: no run computes it; maps are EG only.* (1) `g.mean(dim=(2, 3))`
+      gives one weight per plane, but `self.collapse = Conv1d(planes * C, hidden, 1)` weights
+      each row separately, so the row-wise invariance Grad-CAM assumes does not hold. (2) Kernels
+      with an even height (4×5, 10×\*) pad top = 1 and bottom = 2 (`ConvEncoder._pad`,
+      `KernelNet._pad`), which shifts the maps by +0.5 row per layer, so +1.5 rows after 3
+      layers. Fix: average gradients over time only (one weight per row) and use odd heights
+      (3×5, 5×5). Otherwise drop Grad-CAM and keep EG.
+- [x] **[build] EG references come from unobserved baseline cells** *Done 2026-12-09, D58: `attribution.reference: observed`, `n_baselines` 200.*
+      (`02_pseudo_image_cnn_model.py` `expected_gradients`): `reference = where(observed,
+      baselines[pick, 0], values)` checks only the explicand's mask, not the baseline's.
+      Unobserved baseline cells are imputed to 0, which shrinks |values − reference| more on
+      sparse rows. Fix: draw each cell's reference from training people who observed that
+      cell.
+- [x] **[build] D31 stability: the split and the init share one seed.** *Done 2026-12-08,
+      D56: `_fit_network(split_seed=...)`; every seed and row-order refit stops on seed 0's
+      households, so seeds differ only in initialisation.* `perm0..k` all call
+      `_fit_network(..., net_seed + 10)`, which is seed0's seed for both the early-stopping
+      split and the initialisation, while `seed1..` use `net_seed + 20, +30`, so new splits
+      too. Row-shuffle Spearman is therefore inflated above the seed floor. Fix: pass a
+      separate `split_seed` and `init_seed` to `_fit_network`/`fit_classifier`.
+- [x] **[build] D55 patterns: O − E is biased when folds drop out.** *Done 2026-12-09, D59: fold-paired O − E and gaps only on complete folds; `oe_pooled` for every group.* `_per_fold` skips any
+      fold with fewer than `MIN_CELL` (11) cases or controls in the group, so whether a fold
+      counts depends on its case count, which biases O − E upward for borderline groups. Fix:
+      flag or suppress O − E when `folds < outer_folds`, or compute a pooled O − E over all
+      folds when the pooled cell meets `min_cell`. The uncommitted F1 work does not touch this.
+
+### R2. Medium priority: fairness, reproducibility, statistical validity
+
+- [ ] **[build] Networks search 4 points with fixed light regularisation.** The grid is
+      `width`/`hidden` {16, 32}/{32, 64} × `lr` {3e-4, 1e-3}, with `dropout: 0.1` and
+      `weight_decay: 1e-4` fixed. LightGBM searches 8 points on top of fixed regularisation
+      (subsample, colsample 0.8, `reg_lambda` 1), and ridge searches 10 Cs. The CNN has 28k / 75k
+      parameters (width 16 / 32; `collapse` 15k / 31k) and the RNN 26k / 69k, for ~7,800
+      training people on death. *Partly done 2026-12-08:* `training.optimizer: adamw`
+      (decoupled decay, weights only; `make_optimiser`, `tests/test_optimiser.py`). The default
+      stays `adam` (coupled L2), so no earlier run changes. *Left open:* searching `dropout`
+      and `weight_decay` (AdamW ~1e-3–1e-1). That is A1's wider search: run it under A0's
+      protocol, not on the read folds. A 3 × 3 regularisation grid on the current 4 points is
+      36 points, ~6.5× the network fitting time; TPE with ~40 trials costs about the same.
+      *Checked:* `fit_classifier`, `tune`, the `networks` and `benchmarks` config blocks.
+- [x] **[owner] LightGBM's inner score is read on its early-stopping fold.** *Decided 2026-12-09: left as is (benchmark freeze, symmetric with the networks since D56); recorded in D58.*
+      `tune_lightgbm` early-stops on `val_idx` and scores `inner_log_loss` on the same
+      `val_idx`, so inner scores are slightly optimistic. Since D56 the networks' `tune` does
+      the same (early-stop and score on the inner validation fold), so the optimism is now
+      symmetric, and only the choice between grid points uses it, never a test fold. No change
+      while the benchmarks are frozen (2026-12-01). If it is fixed, fix both: e.g. stop on a
+      household split of the fit part, or score with the round count averaged over the other
+      inner folds. *Checked:* `_benchmarks.py` `tune_lightgbm`, `tune`.
+
+- [x] **[build] Seeds follow each arm's position in the list.** *Done 2026-12-09, D59: `network_seed` hashes the arm's name.* `net_seed = seed + 1000 * n`
+      (`run_fold`), `1000 * (n + 1)` (stability) and `1000 * n + 17 + k` (`inner_predictions`)
+      tie each network's split and initialisation to its index in `config["networks"]`. The
+      same network (e.g. `rnn`, `cell_z`) therefore gets other seeds in `run` and in
+      `scaling` (D33) or `kernels` (D30). Fix: seed by a stable hash of the arm's name/role.
+- [x] **[build] BCS70 life course: the "saturated" model is not saturated** *Done 2026-12-09, D59: 15-term path model, `lifecourse_lrt` once on complete cases.*
+      (`05_bcs70_cnn_comparisons.py` `hypotheses`): `saturated = d` is the 4 additive
+      indicators, so `mobility` is not nested (already flagged by `NOT_NESTED`). Use the full
+      2⁴ indicator model. Compute the LRT once on the complete cases instead of averaging
+      `chi2.sf` over 5 overlapping training folds (`p_mean_fold`).
+- [x] **[owner] `device: auto` for the paper runs** *Decided 2026-12-14, D60: `device: cpu`, deterministic torch and LightGBM, fixed threads (build in X).* (04 and 02 configs): it selects Apple
+      MPS, which does not give bit-identical results run to run. Decide whether final runs
+      pin `device: cpu`.
+- [ ] **[owner] Caveats to record.** *(2) decided 2026-12-14, D60: childhood windows [0, 6), [6, 11), [11, 17). (1) pending (recommended: keep and record; it biases toward finding order).* (1) `time_shuffled(..., "history")` keeps the latest
+      bin with *any* observation in place, so a row missing at that bin still has its own
+      latest value shuffled. (2) The degree_34 image covers ages 0–16, so `windows: [[0, 17],
+      [17, 35], [35, 60]]` leaves `logistic_windows` with one window, [0, 17). If it is kept
+      as a manual life-course benchmark, add childhood windows (e.g. [0, 6], [6, 11], [11, 17]).
+
+### R3. Low priority: hygiene and docs
+
+- [ ] **[build] Small fixes.**
+      - *Decided 2026-12-09: left as is, recorded in D58 (never reaches the outer test fold).* Linear benchmarks: `_linear` fits `SimpleImputer`/`StandardScaler` on the whole fold
+        before `LogisticRegressionCV` picks C, so they leak into the inner folds. Move them
+        inside the CV.
+      - *Done 2026-12-09, D58 (`randomised_classifier`).* `randomised_copy` resets `head[-1].bias` (the prevalence intercept) for 04/05 models.
+        Keep it, as D09 does for the hazard baseline.
+      - *Done 2026-12-09, D58 (all 27 profiles load as before).* `04_hrs_chronic_cnn.py` `load_config` merges profiles one level deep. Use the
+        recursive `_merge` from `05_bcs70_cnn.py`.
+      - Learning curve: share 1.0 runs once, while smaller shares run per repeat, so the OLS
+        slope underweights 1.0. Weight it equally.
+      - `figures`: `stamp = stem.rsplit("_", 2)[-2]` keeps only the date, so same-day
+        reruns overwrite each other. Include HHMMSS.
+- [ ] **[doc] Sync stale docs.**
+      - `doc/conventions.md`: add `05_bcs70_cnn` and the new 04 submodules
+        (comparisons, stability, learning_curve, subgroups, pathways, patterns).
+      - `doc/data/hrs.md` and `doc/data/bcs70.md`: remove the "never run on the real file(s)"
+        headers.
+      - `doc/data/hrs.md`: change the death horizon default from 10 to 6 years (D48).
+      - D37 and D41/D44 in `decisions_shared.md`: D37's reach note says 14 bins, which is right
+        for the original image (K = status_bin − 1) but would be 15 under the D48 canvas
+        image, so add a note rather than replace it. D41/D44 say diabetes and hypertension,
+        but the profiles run `[diabe]` only since D45.
+
+---
+
 ## A. Fine-tune the networks (next free decision id, proposed)
 
 Goal: see whether the CNN / RNN can beat the benchmarks once they are tuned properly,
@@ -18,7 +167,7 @@ Benchmarks stay as they are (decided 2026-12-01).
 
 ### A0. Protocol first, before any tuning run
 
-- [ ] **[owner] When D56 meets real data (2026-12-08).** Every outer fold has been read
+- [x] **[owner] When D56 meets real data (2026-12-08).** *Closed 2026-12-14, D60: option (a) was taken (death, pooling, `eg_check`, BCS70 main run on read folds); the rerun uses a lockbox and fresh development folds.* Every outer fold has been read
       (D29–D55). Either (a) one diagnostic run on an already-read outcome (6-year death, where
       the CNN trailed most, or diabetes), only to confirm the fix: benchmark AUCs equal the
       ledger's, `members_mean` near the old network, the ensemble's gain. Then freeze the full
@@ -30,28 +179,28 @@ Benchmarks stay as they are (decided 2026-12-01).
 - [x] **[owner] Map pass rule (D58).** *Adopted 2026-12-09 (D59): mass ratio < 0.2 in every fold; similarity reported only. `eg_check` passes.* Proposed: a control passes when its EG mass ratio is below 0.2 in
       every fold; similarity reported only (D14: a correct model keeps similarity 0.96–1.00). Decide
       before the `eg_check` report is read. If the maps fail, the rerun skips EG (5× the compute).
-- [ ] **[owner] Shared-layer audit findings (2026-12-09).** Decide which to fix before the lockbox: complementary
+- [x] **[owner] Shared-layer audit findings (2026-12-09).** *Decided 2026-12-14, D60: fix the HRS death label, BCS70 hypertension (medication) and the age-0 class (blank the image cell); complementary suppression pending (recommended: publication tables only).* Decide which to fix before the lockbox: complementary
       suppression in report counts; HRS deaths with a death wave but no `RADAGE_M` left unknown;
       BCS70 measured hypertension ignores treatment; the age-0 class is both a static and an image cell.
-- [ ] **[owner]** Write the tuning decision: the search space, the trial budget, the lockbox and what counts
+- [ ] **[owner]** *Mostly written 2026-12-14 (D60): lockbox, 5 × 10 development folds, win/tie/loss, image GRU primary, per-fit metrics. Left: confirm the search space and the trial budget.* Write the tuning decision: the search space, the trial budget, the lockbox and what counts
       as a win, e.g. "network minus best benchmark > 0 with the fold-paired 95% interval
       above zero on the lockbox, on at least k of 13 tasks". Fixed before any result is read.
-- [ ] **Lockbox power (2026-12-08).** A 15% lockbox gives a paired-gap interval of roughly
+- [x] **Lockbox power (2026-12-08).** *Decided 2026-12-14, D60: a 15% household lockbox on all 16 tasks; dementia's lockbox result descriptive only.* A 15% lockbox gives a paired-gap interval of roughly
       ±0.012 AUC on diabetes (dementia: ~33 cases), against effects of ±0.005. Prefer holding
       out *tasks* (tune on the five D48 outcomes; open once on stroke, ADL, dementia and the
       BCS70 tasks at full size) or nested CV on fresh outer seeds. Decide in the tuning decision.
 - [ ] **[build]** Lockbox split: hold out ~15% of households per cohort and task with a new
       seed (`StratifiedGroupKFold`-style, grouped by household); stored as an ID list hash in
       the report, never used for tuning or for choosing between variants.
-- [ ] **[build]** Development folds: the remaining 85% gets fresh 5 × 3 folds with a new seed
+- [ ] **[build]** *D60: 5 outer folds × 10 repeats (each a new household partition), 3 inner folds.* Development folds: the remaining 85% gets fresh 5 × 3 folds with a new seed
       (the D29 seeds have been read in reports many times).
 - [ ] **[build]** A guard in code: the lockbox profile refuses to run unless a frozen config
       hash is supplied, and writes that hash into the report.
 
 ### A1. Tier 1: cheap, likely closes the remaining deficits
 
-- [ ] **Records GRU as the main network** (D53): it already ties the RNN and beats the CNN on
-      HRS death (+0.007) and new depression (+0.011). Keep CNN for the maps.
+- [x] ~~**Records GRU as the main network** (D53)~~ *Replaced 2026-12-14, D60: the image GRU (`rnn`, D24) is
+      primary, the attention CNN secondary, the records GRU a reference (does the grid cost anything).*
 - [ ] **Wider search** with Optuna / TPE, ~40–60 trials per task, scored by inner-fold log
       loss: width, GRU layers (1–2), dropout (0–0.4), weight decay (1e-6–1e-2), learning rate,
       batch size, cosine / one-cycle schedule, attention pooling vs final state, how statics
@@ -97,8 +246,8 @@ Benchmarks stay as they are (decided 2026-12-01).
       projected gap with an interval; repeat within strata of observed bins (sparse vs dense).
 - [ ] **Incident cases** (STATE §4.5): restrict chronic outcomes to incident cases or cut the
       image at first report; needed before any trajectory claim (D41 caveat).
-- [ ] **Canvas profiles** `canvas_latest`, `canvas_no_bmi_latest` (D47): built, not run.
-      Run or drop.
+- [x] **Canvas profiles** `canvas_latest`, `canvas_no_bmi_latest` (D47): built, not run.
+      Run or drop. *Dropped 2026-12-14, D60.*
 
 ## B2. Life patterns and predictability (D55, built 2026-12-08)
 
@@ -118,7 +267,7 @@ Benchmarks stay as they are (decided 2026-12-01).
 - [ ] **[owner] Q23 — BCS70 licence.** Quote the End User Licence clause in
       [`data/bcs70.md`](data/bcs70.md).
 
-## D. Simulation track (paused)
+## D. Simulation track (paused; not run on EuroHPC, D60)
 
 - [ ] **[owner] Q2 — approve the DGP**: human review of the six diagnostic reports in
       `output/figures/data_analysis/01_dgp_diagnostics/`.

@@ -2056,3 +2056,105 @@ but almost no deviance.
 **Check.** `tests/test_design_checks.py` (a network's seeds unchanged when arms are reordered or dropped; tags
 differ; seeds < 2³¹), `tests/test_patterns.py` (a group short in one fold gets `oe_pooled` only),
 `tests/test_bcs70_comparisons.py` (saturated has 15 terms and nests every hypothesis; one LRT on every complete case).
+
+## D60 — The rerun protocol: a household lockbox, 5 folds × 10 repeats, the image GRU as primary, data fixes, CPU determinism
+
+**Date:** 2026-12-14. **Status:** active (decided by the user; not built). Items marked *pending* are not decided.
+**Builds on:** D22, D24, D29, D45, D48, D50, D53, D54, D56–D59. **Scope:** `04`, `05`; the simulation track (`02`, `03`)
+is not run (§ Simulation).
+
+**Why.** Every outer test fold has been scored and read many times (D29–D59), so choosing network variants on them
+would turn the test folds into a tuning set. The networks search 4 grid points with fixed regularisation. A shared-layer
+audit (2026-12-09) found label and input problems. Runs used Apple MPS, which is not reproducible run to run, and the
+rerun moves to EuroHPC CPU nodes.
+
+**Decision.**
+
+*Protocol*
+* **Lockbox.** 15% of households, drawn once with a new seed, grouped by household. Its ID list is stored as a hash in
+  every report. No tuning, variant choice or reading uses it. It is opened once, with the frozen recipe, on every task,
+  and that result is reported whatever it is. Power: a paired-gap interval of about ±0.012 AUC on diabetes; dementia has
+  ~33 lockbox cases, so its lockbox result is descriptive only. **One lockbox per task**, stratified on that task's
+  label, so every task's lockbox has its development share's case rate (decided 2026-12-14). Caveat: tasks of one
+  cohort share people, so someone in one task's lockbox can be in another task's development data; choices made
+  across tasks (e.g. the CNN's pooling) have then seen their features, never that task's label.
+* **Development.** The other 85%: 5 outer folds × 10 repeats, 3 inner folds for tuning. Each repeat is a new household
+  partition with new network seeds: one seed per repeat drives both the household split and the networks' seeds
+  (through `network_seed`, D59, so arms stay independent of their order) (confirmed 2026-12-14). Tuning and every variant choice use development folds only. Intervals over
+  repeated folds use the corrected resampled t (Nadeau–Bengio); lockbox intervals use a household bootstrap of the lockbox.
+* **Tasks.** All 16 outcomes, none archived: HRS diabetes, heart, cancer, 6-year death, new depression (D48), stroke,
+  dementia, ever any ADL difficulty (D54); BCS70's 8 tasks (D50). Plus new diabetes (below) if its counts allow.
+* **Comparators.** Every benchmark's performance is reported. The comparator that defines a win is chosen from
+  development results and written down before the lockbox is opened, never after.
+* **Win / tie / loss** (on the lockbox, primary network minus the chosen comparator, written now): **win** if the 95%
+  interval lies above 0 on at least 2 tasks and below 0 on none; **tie** if the 90% interval lies within ±0.01 AUC on
+  more than half the tasks; **loss** otherwise.
+* **Recorded per fit.** One row per task × repeat × fold × model: AUC, AUPRC, log loss, Brier, ICI, calibration
+  intercept and slope, F1 / precision / recall of the prevalence flag (D55), the tuned hyperparameters and the trial
+  log. These are fold aggregates, so they go into reports (D22, cells < 11 suppressed). Each person's out-of-fold
+  prediction is kept only in the blind analysis directory, never in a report, so any metric can be recomputed later
+  without refitting.
+
+*Models*
+* **Primary network: the image GRU** (`rnn`, D24: a bidirectional GRU over the image's bins, each channel's value,
+  mask and Δ at every step). Secondary: the CNN with **attention pooling, now its default** (D57). Reference: the
+  records GRU (D53), which reads observed records with age and gap, no grid; it tests whether the grid costs anything.
+  The mean-pooled CNN stays only in the `pooling` profile. Holm over the secondary networks.
+* **Network search** (adopted 2026-12-14): Optuna TPE, 40 trials per network and task, inner-fold log loss; width
+  or hidden {16, 32, 64}, GRU layers 1–2, dropout 0–0.4, AdamW weight decay 1e-6–1e-2 (log), learning rate
+  1e-4–3e-3 (log), batch {128, 256, 512}, constant or cosine schedule, final-state or attention pooling, statics at
+  the head or at every step, random cell masking {0, 0.1, 0.2}. One stopping criterion (loss); no SWA.
+* **Benchmarks unchanged** (the 2026-12-01 freeze stands; LightGBM keeps its 8-point grid). Caveat: networks get ~40
+  trials and LightGBM 8 grid points, so a network win can be read as unequal tuning; a tie is not weakened by it.
+* **Ensembles** stay D56's K = 5; no extra seeds. **EG maps** only in frozen final runs, never inside tuning trials.
+
+*Data*
+* **HRS death with a death wave but no `RADAGE_M`:** label 1 when the wave reporting the death falls on or before the
+  horizon; unknown otherwise. `counts` first, to see how many change.
+* **BCS70 hypertension_46:** a case is mean measured BP ≥ 140/90 **or** antihypertensive medication (age-46
+  medication file, on disk).
+* **BCS70 age-0 class:** kept as the static `birth_class`; the age-0 cell of `social_class` is blanked in the image,
+  so childhood arms rewrite 5/10/16 only (D51's "only_0 ≈ none" was this double entry).
+* **degree_34 `logistic_windows`:** childhood windows [0, 6), [6, 11), [11, 17) (a misconfiguration, not tuning).
+* **New diabetes within 6 years** among people free of it at the status interview (as D48's new depression), after a
+  counts check; it is the incident version that a trajectory claim (D41) needs.
+* **Canvas profiles** (`canvas_latest`, `canvas_no_bmi_latest`, D47) dropped.
+
+*Compute*
+* `device: cpu` everywhere, `torch.use_deterministic_algorithms(True)`, a fixed thread count per job.
+* LightGBM `deterministic: true`, `force_row_wise: true`, `n_jobs` from the config, never −1.
+* One job per task × repeat × fold, merged into one report by a separate step (`--fold`, `--repeat`).
+* No run on a dirty tree; figure names carry the time of day.
+* Ledger rows before D60 stay as the pre-rerun reference and are not expected to reproduce bit for bit.
+
+*Scope*
+* Rerun with the frozen recipe: the main run on every task; comparisons (time order, inputs, stacking); format;
+  patterns (HRS and BCS70, with F1); status ages; stability and pathways on every outcome (D58 changed the maps);
+  learning curve, after weighting the 100% share equally. Not rerun: kernels, scaling, subgroups.
+  *Pending:* the secondary analyses run on development data only (recommended: all 10 repeats, the lockbox untouched).
+* Every run report adds ICI and calibration slope; decision curves later.
+
+*Simulation.* Not run. Q2–Q5, Q7 (K4) and Q8 and the analysis-02 D56 mirror stay paused.
+
+*Decided 2026-12-14.* The `history` shuffle stays as built, with a caveat: it keeps in place the latest bin with
+*any* observation, so a row missing at that bin (e.g. a Leave-Behind row) has its own latest value shuffled too.
+That makes the arm harsher than its name, biased toward finding an order effect; none was found (≤ 0.006 AUC), so
+"earlier order adds nothing" stands. Complementary suppression is added for publication tables only, not for the
+rerun's reports. The HRS and BCS70 licences are checked for processing on EuroHPC (Q1, Q23) before any data moves.
+
+*Decided 2026-12-14 (second round).* **Comparators** for every task, fixed now rather than picked from development
+results: **LightGBM on cells** and a **logistic regression** (*pending:* which one, see below). The records GRU
+is fitted **in the main run only** (development and lockbox), not in the secondary analyses. The **secondary
+analyses** run on development data only, never on the lockbox, in all 10 repeats on the cluster. **Cluster:** the
+rerun goes to BMRC (Oxford, Slurm) first; EuroHPC later if needed. The determinism, threading and per-fold sharding
+above apply to either.
+
+*Decided 2026-12-14 (third round).* The logistic comparator is **`elastic_net_cells`** (penalised logistic on the
+same cells as LightGBM cells), so the two comparators are linear and trees on identical input. **A win needs both:**
+the image GRU meets the win rule against LightGBM cells *and* against the elastic net; tie and loss are judged
+against each and reported for each. **Data on the cluster** sit in `pseudo_image_data/`, a sibling of the
+repository's folder (`<parent>/pseudo_image_data/` next to `<parent>/<repo>/`); the BMRC setup follows the user's
+`aleatoric_luck` project.
+
+**Effect.** Nothing has been built. The A0 diagnostic question is closed: D56 was met on read folds (option a), and
+the recipe is now frozen for development folds and the lockbox.
