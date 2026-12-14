@@ -178,15 +178,18 @@ Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed t
 - [x] Hygiene: `environment.yml` floors (scikit-learn ≥ 1.8, LightGBM ≥ 4.7); BCS70 hypertension title "measured or
       treated". The fixture `.dta` and `.DS_Store` were already ignored and untracked.
 
-### Gate 2. Protocol calls (owner; before the config hash is frozen)
-- [ ] Lockbox seeds: `lockbox_seeds: 10` (P(case) averaged over 10 K = 5 ensembles) vs D60's "no extra seeds".
-- [ ] Expected Gradients on every development cell, or repeat 0 and the lockbox only (decide after the timing run).
-- [ ] Label-shuffle control: repeat 0, fold 0 only (now) or every fold of repeat 0 (D59's rule reads every fold).
-- [ ] Holm over the secondary networks (`cnn`, `records`): implement, or drop the line from D60.
+### Gate 2. Protocol calls (owner; before the config hash is frozen) — decided 2026-12-14 (the user took the recommendations)
+- [x] Lockbox seeds: keep 10; the lockbox gap is the mean over seeds of each seed's gap, one household bootstrap
+      shared by every seed (`seed_mean_gaps`), so the lockbox measures the K = 5 recipe, not a 50-member ensemble.
+- [x] Expected Gradients (and the map sanity controls) in development repeat 0 and every lockbox seed only
+      (`attribution.development_repeats: 1`); repeats 1–9 fit and score only.
+- [x] Label-shuffle control on every fold of repeat 0 (`sanity.label_random_folds: [0, 1, 2, 3, 4]`).
+- [x] Holm over the secondary networks: corrected-t p (development) and bootstrap p (lockbox), adjusted across
+      `cnn` and `records` per comparator and metric (`p_holm`, `add_holm`); the verdict reads the image GRU only.
 - [ ] Secondary analyses (stability, learning curve, subgroups, patterns, pathways, comparisons) still use pre-D60
       5-fold splits with no lockbox isolation: do not run them under D60 until they use `shared_design`'s
-      development rows (decided: development only, 10 repeats; **not built**).
-- [ ] `new_diabe` in the `rerun` conditions (counts 2026-12-14: 5,598 kept, 529 cases at 74–76; qualifies).
+      development rows (decided: development only, 10 repeats; **not built**). Does not block the main development run.
+- [x] `new_diabe` in the HRS `rerun` conditions (counts 2026-12-14: 5,598 kept, 529 cases at 74–76).
 
 ### Gate 3. Local real-data checks (owner)
 - [ ] `make bcs70-schema`, `make bcs70-counts`: the medication file loads; hypertension_46 cases above the

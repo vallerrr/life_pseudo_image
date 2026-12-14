@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
-from utils.shared_rerun import COMPARATORS, corrected_t, household_bootstrap, overall, verdict  # noqa: E402
+from utils.shared_rerun import (COMPARATORS, _scores, add_holm, corrected_t, holm, household_bootstrap,  # noqa: E402
+                                overall, seed_mean_gaps, verdict)
 
 PYTHON = sys.executable
 SCRIPT = ROOT / "src" / "data_analysis" / "06_rerun.py"
@@ -51,6 +52,47 @@ def test_the_household_bootstrap_of_a_model_against_itself_is_zero():
     assert better["ci95"][0] > 0
 
 
+def test_the_rank_auc_and_the_vector_metrics_match_sklearn():
+    from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
+
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, 400)
+    p = np.round(rng.uniform(size=(3, 400)), 2)  # rounded: ties, which the rank AUC counts half as sklearn does
+    for row, auc, loss, brier in zip(p, _scores("auc", y, p), _scores("log_loss", y, p), _scores("brier", y, p)):
+        assert auc == pytest.approx(roc_auc_score(y, row))
+        assert loss == pytest.approx(log_loss(y, np.clip(row, 1e-6, 1 - 1e-6)))
+        assert brier == pytest.approx(brier_score_loss(y, row))
+
+
+def test_the_lockbox_gap_is_the_mean_of_each_seeds_gap():
+    rng = np.random.default_rng(4)
+    y = rng.integers(0, 2, 300)
+    household = np.repeat(np.arange(150), 2)
+    signal = 0.4 * y + rng.uniform(0, 0.6, (3, 300))
+    noise = rng.uniform(size=(3, 300))
+    out = seed_mean_gaps(y, {"a": signal, "b": noise}, household, [("a", "b"), ("b", "b")], n_boot=200, seed=1)
+    per_seed = _scores("auc", y, signal) - _scores("auc", y, noise)
+    assert out["a-b"]["auc"]["gap"] == pytest.approx(per_seed.mean()) and out["a-b"]["auc"]["seeds"] == 3
+    assert out["a-b"]["auc"]["ci95"][0] > 0 and out["a-b"]["auc"]["p"] < 0.01
+    assert out["b-b"]["auc"]["gap"] == 0 and out["b-b"]["auc"]["p"] == 1.0
+    one = seed_mean_gaps(y, {"a": signal[:1], "b": noise[:1]}, household, [("a", "b")], n_boot=200, seed=1)
+    old = household_bootstrap(y, signal[0], noise[0], household, n_boot=200, seed=1)  # one seed: the plain bootstrap
+    assert one["a-b"]["auc"]["gap"] == pytest.approx(old["gap"])
+    assert one["a-b"]["auc"]["ci95"] == pytest.approx(old["ci95"])
+
+
+def test_holm_adjusts_the_secondary_networks_only():
+    assert holm({"a": 0.01, "b": 0.04, "c": float("nan")}) == pytest.approx({"a": 0.02, "b": 0.04, "c": float("nan")},
+                                                                            nan_ok=True)
+    assert holm({"a": 0.03, "b": 0.02}) == {"a": 0.04, "b": 0.04}  # step-down keeps the order monotone
+    gaps = {f"{n}-{c}": {"auc": {"p": p}} for n, p in (("rnn", 0.01), ("cnn", 0.02), ("records", 0.3))
+            for c in COMPARATORS}
+    add_holm(gaps, ["rnn", "cnn", "records"], metrics=("auc",))
+    assert "p_holm" not in gaps[f"rnn-{COMPARATORS[0]}"]["auc"]
+    assert gaps[f"cnn-{COMPARATORS[0]}"]["auc"]["p_holm"] == pytest.approx(0.04)
+    assert gaps[f"records-{COMPARATORS[1]}"]["auc"]["p_holm"] == pytest.approx(0.3)
+
+
 def _gap(lo95, hi95, lo90, hi90):
     return {"ci95": [lo95, hi95], "ci90": [lo90, hi90]}
 
@@ -77,7 +119,11 @@ def test_the_rerun_profiles_fit_every_benchmark_and_the_three_networks():
         assert list(config["networks"]) == ["rnn", "cnn", "records"]
         assert config["networks"]["cnn"]["architecture"]["pooling"] == "attention"
         assert config["rerun_design"]["repeats"] == 10 and config["outer_folds"] == 5
-    assert len(a04.load_config("rerun")["conditions"]) == 8 and len(a05.load_config("rerun")["tasks"]) == 8
+    assert len(a04.load_config("rerun")["conditions"]) == 9 and len(a05.load_config("rerun")["tasks"]) == 8
+    assert a04.load_config("rerun")["conditions"][-1] == "new_diabe"  # Gate 2
+    for config in (a04.load_config("rerun"), a05.load_config("rerun")):  # Gate 2: maps in repeat 0, shuffle every fold
+        assert config["attribution"]["development_repeats"] == 1 and config["attribution"]["n_explain"] == 2000
+        assert config["sanity"]["label_random_folds"] == [0, 1, 2, 3, 4] and config["sanity"]["param_random"]
     assert "birth_class" not in a05.load_config("rerun")["static_set"]  # D60 C3: class at 0 is the image's cell only
     assert a04.load_config("full")["networks"]["cnn"]["architecture"]["pooling"] == "attention"  # D60's default
     for config in (a04.load_config("pooling"), a05.load_config("pooling")):  # D57's comparison keeps its mean arm
@@ -113,6 +159,15 @@ def test_finalize_reports_every_cell_and_model_with_gaps_and_maps(development):
         gap = section["gaps"][f"rnn-{key}"]["auc"]
         assert gap["k"] == 4 and "ci95" in gap and "ci90" in gap
     assert set(section["maps"]["rnn"]["eg_abs"]) == {"all", "cases", "controls", "difference"}
+    for entry in plan["cells"]:  # Gate 2: maps and their controls in repeat 0 only
+        stem = run_dir / "cells" / entry["task"] / f"{entry['stage']}_r{entry['repeat']:02d}_f{entry['fold']}"
+        with np.load(stem.with_suffix(".npz")) as arrays:
+            assert (len(arrays["map_names"]) > 0) == (entry["repeat"] == 0)
+        sanity = json.loads(stem.with_suffix(".json").read_text())["result"]["sanity"]
+        assert bool(sanity) == (entry["repeat"] == 0)
+        shuffled = entry["repeat"] == 0 and entry["fold"] in report["config"]["sanity"]["label_random_folds"]
+        assert any("label_random" in k for k in sanity) == shuffled
+    assert "p_holm" in section["gaps"]["cnn-lightgbm_cells"]["auc"] and "p_holm" not in section["gaps"]["rnn-lightgbm_cells"]["auc"]
     assert len(section["design"]["lockbox_hash"]) == 64
     rows = next(reports.glob("06_rerun_hrs_development_*_rows.csv")).read_text().splitlines()
     assert len(rows) == 1 + 4 * len(report["meta"]["models"])
@@ -151,6 +206,14 @@ def test_the_lockbox_opens_only_with_the_frozen_hash(development, tmp_path):
     _run(*common, "--frozen-hash", frozen)
     plan = json.loads((tmp_path / "box" / "plan.json").read_text())
     assert [(c["stage"], c["repeat"], c["fold"]) for c in plan["cells"]] == [("lockbox", 0, 0), ("lockbox", 1, 0)]
+    _run("cell", "--run-dir", tmp_path / "box", "--all")
+    _run("finalize", "--run-dir", tmp_path / "box", "--report-dir", tmp_path)
+    report = json.loads(next(tmp_path.glob("06_rerun_hrs_lockbox_*[0-9].json")).read_text())
+    section = report["tasks"]["death"]
+    gap = section["gaps"]["rnn-lightgbm_cells"]["auc"]
+    assert gap["seeds"] == 2 and "ci95" in gap and section["lockbox"]["seeds"] == 2
+    assert "p_holm" in section["gaps"]["cnn-elastic_net_cells"]["auc"]
+    assert report["verdict"]["by_comparator"]["lightgbm_cells"]["tasks"] == 1
 
 
 def test_prevalence_is_withheld_where_the_case_count_is_suppressed():

@@ -994,13 +994,14 @@ def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[st
 
 def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
              maps: MapTotals, seed: int | None = None,
-             predictions_out: dict[str, np.ndarray] | None = None) -> dict[str, Any]:
+             predictions_out: dict[str, np.ndarray] | None = None, explain_maps: bool = True) -> dict[str, Any]:
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
     Map names are ``<network>/<kind>/<group>``: kinds ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
     a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means). ``seed``: a D60
     cell's seed (shared_design); by default the fold's own, as every run before D60. ``predictions_out``, when
-    given, receives each model's test-fold P(case) (per person: never put into a report, D22).
+    given, receives each model's test-fold P(case) (per person: never put into a report, D22). ``explain_maps``
+    False skips the maps and their sanity controls (D60, Gate 2: development repeats after the first).
     """
     if seed is None:
         seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
@@ -1039,6 +1040,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
             out[network]["image_scaling"] = {"method": scaler.image.method, **{
                 k: v for k, v in scaler.image.stats().items() if k not in ("minimum", "maximum")}}
         out["seconds"][network] = time.perf_counter() - start
+        if not explain_maps:
+            continue
 
         start = time.perf_counter()
         baselines = tensors(data, train, scaler)[0][baseline_rows]

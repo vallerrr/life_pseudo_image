@@ -2160,7 +2160,17 @@ against each and reported for each. **Data on the cluster** sit in `pseudo_image
 repository's folder (`<parent>/pseudo_image_data/` next to `<parent>/<repo>/`); the BMRC setup follows the user's
 `aleatoric_luck` project.
 
-**Effect.** Built 2026-12-14 (steps 1–6; the BMRC runs are next). The conductor is `run.sh` and `launch/`
+*Decided 2026-12-14 (Gate 2 of the pre-BMRC audit; the user took the recommendations).* **Lockbox seeds** stay 10,
+but the lockbox gap is the mean over seeds of each seed's gap, with one household resample per bootstrap draw
+shared by every seed and model: it measures the recipe development measured (a K = 5 ensemble, so "no extra
+seeds" above holds) and averages seed noise out of the one-shot result. **Expected Gradients maps** and their
+sanity controls in development repeat 0 and on every lockbox seed only; repeats 1–9 fit and score. The
+**label-shuffle control** on every fold of repeat 0 (D59 reads each fold). **Holm** over the secondary networks:
+each gap's p (corrected t in development, bootstrap on the lockbox) adjusted across `cnn` and `records` per
+comparator and metric, reported as `p_holm`; the verdict reads the image GRU only. **New diabetes** joins the HRS
+tasks (5,598 kept, 529 cases). The secondary analyses still need wiring to `shared_design` before they run.
+
+**Effect.** Built 2026-12-14 (steps 1–6 and Gate 2; the BMRC runs are next). The conductor is `run.sh` and `launch/`
 (adapted from `aleatoric_luck`; `launch/README.md`), with `06_rerun.py attempt` / `work` as its workers. The rest: the data fixes; CPU determinism
 and fixed threads (`shared_runtime`; the elastic net's saga solver is now seeded, it drew from numpy's global state);
 the design (`shared_design`); the `rerun` profiles of 04 and 05 (every benchmark plus `lightgbm_static` and

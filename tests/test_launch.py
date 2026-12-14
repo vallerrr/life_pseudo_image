@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,6 +118,8 @@ def test_two_workers_share_a_run_and_it_finalizes(tmp_path):
     assert _run("work", "--run-dir", run, "--attempt", run / "attempt-1").returncode == 0
     attempt = _run("attempt", "--run-dir", run, "--attempt", run / "attempt-2")
     assert json.loads(attempt.stdout) == {"attempt": str(run / "attempt-2"), "cells": 8, "done": 1, "to_compute": 7}
+    repeats = [plan["cells"][i]["repeat"] for i in np.load(run / "attempt-2" / "order.npy")]
+    assert repeats == sorted(repeats, key=lambda r: r != 0)  # the cells with maps (repeat 0) go first (Gate 2)
     workers = [subprocess.Popen([PYTHON, str(RERUN), "work", "--run-dir", str(run), "--attempt", str(run / "attempt-2")],
                                 cwd=ROOT, env={**os.environ, "SLURM_PROCID": str(rank)},
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for rank in (0, 1)]

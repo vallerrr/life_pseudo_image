@@ -159,6 +159,10 @@ profiles:
   # D60: the rerun (06_rerun.py), as analysis 04's `rerun` profile: the eight tasks, every benchmark plus the extras,
   # the image GRU (primary), the attention CNN (analysis 04's default) and the records GRU.
   rerun:
+    # Gate 2 (2026-12-14): Expected Gradients maps and their sanity controls in development repeat 0 only (and
+    # every lockbox seed); the label-shuffle control on every fold of repeat 0 (D59 reads each fold).
+    attribution: {development_repeats: 1}
+    sanity: {label_random_folds: [0, 1, 2, 3, 4]}
     extra_benchmarks: [lightgbm_static, lightgbm_mask]
     search: {trials: 40, startup_trials: 10}
     training: {optimizer: adamw}
@@ -225,7 +229,7 @@ profiles:
           architecture: {type: records, layers: 1, bidirectional: true}
           grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
     training: {batch_size: 256, max_epochs: 4, patience: 2, ensemble_folds: 2, early_stop_fraction: 0.2}
-    attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}
+    attribution: {n_explain: 100, n_baselines: 10, n_samples: 4, development_repeats: 1}   # as rerun (Gate 2)
     benchmarks:
       windows: [[0, 17], [17, 35], [35, 60]]
       logistic_Cs: 3

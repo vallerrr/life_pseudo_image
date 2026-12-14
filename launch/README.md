@@ -30,10 +30,10 @@ Run every command from the repository root on the login node (`cluster1.bmrc.ox.
 
 ```bash
 bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --tasks diabe \
-  --nodes 1 --time 1-00:00:00 --max-cells 4
+  --nodes 1 --time 1-00:00:00 --max-cells 6
 ```
 
-Read the seconds of each cell in `logs/work-JOBID.out` and the job's memory (`sacct -j JOBID -o MaxRSS`). Then size `--nodes`, `--time` and `--memory` for the full run.
+Cells with maps go first, so these 6 are the task's 5 repeat-0 cells (with Expected Gradients maps and the label-shuffle control) and one later-repeat cell (fit and score only). Read the seconds of each cell in `logs/work-JOBID.out` and the job's memory (`sacct -j JOBID -o MaxRSS`). Then size `--nodes`, `--time` and `--memory` for the full run.
 
 **2. Development, one cohort at a time:**
 

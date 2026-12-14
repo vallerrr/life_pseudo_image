@@ -339,7 +339,7 @@ profiles:
         fixed: {subsample: 0.8, subsample_freq: 1, colsample_bytree: 0.8, reg_lambda: 1.0, deterministic: true, force_row_wise: true}
         max_estimators: 30
         early_stopping_rounds: 5
-    attribution: {n_explain: 100, n_baselines: 10, n_samples: 4}
+    attribution: {n_explain: 100, n_baselines: 10, n_samples: 4, development_repeats: 1}   # as rerun (Gate 2)
     device: cpu
   # D31: map stability and faithfulness, diabetes. Run with the `stability` command.
   stability:
@@ -605,7 +605,11 @@ profiles:
   # Networks: D60's TPE search (`search`; each network's `space`) in place of the grids, AdamW. GRU-only choices:
   # layers, final-state or attention pooling, statics at the head or at every step. Benchmarks keep their grids.
   rerun:
-    conditions: [diabe, hearte, cancre, death, depression, stroke, dementia, adl]
+    conditions: [diabe, hearte, cancre, death, depression, stroke, dementia, adl, new_diabe]  # new_diabe: Gate 2, counts 529 cases at bin 13
+    # Gate 2 (2026-12-14): Expected Gradients maps and their sanity controls in development repeat 0 only (and
+    # every lockbox seed); the label-shuffle control on every fold of repeat 0 (D59 reads each fold).
+    attribution: {development_repeats: 1}
+    sanity: {label_random_folds: [0, 1, 2, 3, 4]}
     status_bin: 13
     extra_benchmarks: [lightgbm_static, lightgbm_mask]
     search: {trials: 40, startup_trials: 10}

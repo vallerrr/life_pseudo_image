@@ -52,13 +52,13 @@ from typing import Any  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-from utils.data_analysis_04_hrs_chronic_cnn import MapTotals, classification_metrics, members_mean, run_fold  # noqa: E402
+from utils.data_analysis_04_hrs_chronic_cnn import MapTotals, members_mean, run_fold  # noqa: E402
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
 from utils.shared_design import (DEVELOPMENT, LOCKBOX, Cell, Design, config_hash, design_section,  # noqa: E402
                                  development_cells, lockbox_cells, lockbox_split, require_frozen, task_key)
 from utils.shared_reproducibility import git_hash  # noqa: E402
-from utils.shared_rerun import (COMPARATORS, GAP_METRICS, PRIMARY, corrected_t, household_bootstrap,  # noqa: E402
-                                overall, verdict)
+from utils.shared_rerun import (COMPARATORS, GAP_METRICS, PRIMARY, add_holm, corrected_t, overall,  # noqa: E402
+                                seed_mean_gaps, verdict)
 from utils.shared_runtime import n_threads  # noqa: E402
 from utils.shared_secure_report import SecureReport, error_location, guarded  # noqa: E402
 
@@ -221,6 +221,12 @@ def find_cell(data, design: Design, entry: dict[str, Any]) -> Cell:
     raise SystemExit(f"cell {entry} is not in the design")
 
 
+def maps_on(entry: dict[str, Any], config: dict[str, Any]) -> bool:
+    """Whether a cell computes maps and their controls: every lockbox seed, and the development repeats below
+    ``attribution.development_repeats`` (Gate 2: repeat 0 only)."""
+    return entry["stage"] == LOCKBOX or entry["repeat"] < config["attribution"].get("development_repeats", float("inf"))
+
+
 def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], index: int) -> bool:
     """Compute cell ``index`` of the plan unless it is done; True if it was computed now."""
     entry = plan["cells"][index]
@@ -231,9 +237,12 @@ def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], in
     data = load_dataset(run_dir, entry["task"])
     cell = find_cell(data, Design(**plan["design"]), entry)
     maps, predictions = MapTotals.empty(), {}
-    # The label-shuffle control refits every network, so it runs in the first repeat (or lockbox seed) only.
+    # The label-shuffle control refits every network, so it runs in the first repeat (or lockbox seed) only, on the
+    # folds `sanity.label_random_folds` lists. Maps and their controls: every lockbox seed, and the development repeats
+    # below `attribution.development_repeats` (Gate 2: repeat 0 only).
     fold = cell.fold if cell.repeat == 0 else -1
-    result = run_fold(data, fold, cell.train, cell.test, config, maps, seed=cell.seed, predictions_out=predictions)
+    result = run_fold(data, fold, cell.train, cell.test, config, maps, seed=cell.seed, predictions_out=predictions,
+                      explain_maps=maps_on(entry, config))
     names = sorted(maps.sums)
     arrays = {"test": cell.test.astype(np.int64), "models": np.array(sorted(predictions)),
               **{f"p/{m}": predictions[m].astype(np.float64) for m in predictions},
@@ -280,12 +289,14 @@ def status(args, config: dict[str, Any]) -> None:
 
 # --- cluster workers (launch/, D60): a shared counter over the cells still to do ---------------
 def attempt(args, config: dict[str, Any]) -> None:
-    """Start a worker allocation's attempt: the cells not done, the largest training sets first (so the longest
-    cells do not start last), at most ``--max-cells`` of them, and a claim counter at 0."""
+    """Start a worker allocation's attempt: the cells not done, the longest first (so they do not start last): those
+    with maps (``maps_on``), then the largest training sets; at most ``--max-cells`` of them, and a claim counter
+    at 0. A timing run of 6 cells of one task thus times the 5 cells with maps and one without."""
     del config
-    plan, _ = load_plan(args.run_dir)
+    plan, frozen = load_plan(args.run_dir)
     finished = done(args.run_dir, plan)
-    order = sorted((i for i, f in enumerate(finished) if not f), key=lambda i: (-plan["cells"][i].get("n_train", 0), i))
+    order = sorted((i for i, f in enumerate(finished) if not f),
+                   key=lambda i: (not maps_on(plan["cells"][i], frozen), -plan["cells"][i].get("n_train", 0), i))
     if args.max_cells is not None:
         order = order[: args.max_cells]
     directory = args.attempt
@@ -411,25 +422,19 @@ def development_gaps(records: list[dict[str, Any]], models: list[str], networks:
 
 def lockbox_section(data, cells: list[tuple[dict, dict]], models: list[str], networks: list[str],
                     design: Design) -> dict[str, Any]:
-    """The lockbox: each model's P(case) averaged over the seeds, its metrics, and each network's gap to each
-    comparator with a household bootstrap."""
-    development, lockbox = lockbox_split(data.y, data.household, task_key(data.condition, data.status_bin), design)
+    """The lockbox: each network's gap to each comparator, the mean over seeds of each seed's gap, with a household
+    bootstrap shared by every seed (Gate 2); secondary networks' p-values Holm-adjusted."""
+    _, lockbox = lockbox_split(data.y, data.household, task_key(data.condition, data.status_bin), design)
     if any(not np.array_equal(arrays["test"], lockbox) for _, arrays in cells):
         raise ValueError("lockbox cells do not score the lockbox")
-    y, household = data.y[lockbox], data.household[lockbox]
-    mean_p = {m: np.mean([arrays[f"p/{m}"] for _, arrays in cells], axis=0) for m in models}
-    flag = float(data.y[development].mean())  # the training prevalence, as run_fold's flag
-    seed = int(cells[0][0]["seed"])
-    out: dict[str, Any] = {"seeds": len(cells),
-                           "metrics_seed_mean_p": {m: classification_metrics(y, p, flag_share=flag) for m, p in mean_p.items()},
-                           "gaps": {}}
-    for network in networks:
-        for comparator in COMPARATORS:
-            if comparator in mean_p:
-                out["gaps"][f"{network}-{comparator}"] = {
-                    metric: household_bootstrap(y, mean_p[network], mean_p[comparator], household, metric, N_BOOT, seed)
-                    for metric in GAP_METRICS}
-    return out
+    ordered = sorted(cells, key=lambda c: c[0]["repeat"])
+    predictions = {m: np.stack([arrays[f"p/{m}"] for _, arrays in ordered]) for m in models}
+    pairs = [(n, c) for n in networks for c in COMPARATORS if c in predictions]
+    gaps = seed_mean_gaps(data.y[lockbox], predictions, data.household[lockbox], pairs, GAP_METRICS, N_BOOT,
+                          int(ordered[0][0]["seed"]))
+    add_holm(gaps, networks)
+    return {"seeds": len(cells), "gap": "mean over lockbox seeds of each seed's gap; households resampled once per "
+                                        "draw for every seed (Gate 2)", "gaps": gaps}
 
 
 def finalize(args, config: dict[str, Any]) -> None:
@@ -512,6 +517,7 @@ def finalize(args, config: dict[str, Any]) -> None:
             report.add(f"{section}/maps_observers_min_repeat", observers)
             if stage == DEVELOPMENT:
                 gaps = development_gaps(records, models, list(frozen["networks"]))
+                add_holm(gaps, list(frozen["networks"]))
                 report.add(f"{section}/gaps", gaps)
             else:
                 box = lockbox_section(data, cells, models, list(frozen["networks"]), design)
