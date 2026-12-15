@@ -20,7 +20,7 @@ You need:
 
   `PSEUDO_IMAGE_DATA=/path` overrides that location. The folder must be on shared storage that the compute nodes see. Run directories are created inside it (`analysis/rerun/`), because they hold per-person datasets and predictions. **The licence check (D60 G1) comes before any data moves.**
 - **A Slurm project account** (BMRC: e.g. `mills.prj`).
-- **On BMRC, the Python 3.12 module name.** Check `launch/profiles/bmrc.sh` against `module avail Python` once. numpy 2.5 has no Python 3.11 wheel, so 3.11 will not do.
+- **On BMRC, the Python module.** `launch/profiles/bmrc.sh` loads `Python/3.11.3-GCCcore-12.3.0` (BMRC has no 3.12; checked 2026-12-15, and the one `aleatoric_luck` uses). `requirements.txt` pins numpy 2.4.6 and scipy 1.17.1 for it, the newest with 3.11 wheels.
 
 ## The order of runs
 

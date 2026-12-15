@@ -69,7 +69,7 @@ def test_the_lockbox_needs_a_finalized_development_run_with_that_hash(tmp_path):
 def test_one_worker_per_physical_core_as_memory_allows():
     spec = {"output": "/run", "cluster": {"partition": "long", "memory": "4G", "nodes": 2, "time_limit": "1-00:00:00",
                                           "account": "acct", "qos": None, "constraint": "skl-compat"},
-            "bootstrap": {"python_module": "Python/3.12"}, "rerun": {"max_cells": None}}
+            "bootstrap": {"python_module": "Python/3.11"}, "rerun": {"max_cells": None}}
     nodes = [{"cpu": "64", "mem": "512000", "threads": "2"}, {"cpu": "48", "mem": "96000", "threads": "2"}]
     args = bootstrap.worker_arguments(spec, "/env/bin/python", geometry=lambda partition: nodes)
     assert "--ntasks-per-node=23" in args  # 96000 MB / 4096 MB = 23 < 24 physical cores

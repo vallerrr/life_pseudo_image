@@ -105,8 +105,8 @@ def bootstrap(request):
     spec = json.loads(Path(request).read_text(encoding="utf-8"))
     common.validate_source(spec)
     options = spec["bootstrap"]
-    if sys.platform == "win32" or not (3, 12) <= sys.version_info[:2] < (3, 15):
-        raise ValueError("Bootstrap requires Linux and Python 3.12-3.14 (numpy 2.5 has no 3.11 wheel)")
+    if sys.platform == "win32" or not (3, 11) <= sys.version_info[:2] < (3, 15):
+        raise ValueError("Bootstrap requires Linux and Python 3.11-3.14")
     if os.environ.get("PYTHON_MODULE", "") != options["python_module"]:
         raise ValueError("bootstrap Python module differs from the submitted request")
     # Compute-node /tmp can be too small for the wheels: keep pip's cache and temporary files on shared storage.

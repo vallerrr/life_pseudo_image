@@ -1,6 +1,6 @@
 # BMRC CPU partition (Oxford); supply the project account on the command line.
-# Python 3.12: numpy 2.5 has no 3.11 wheel. Confirm the module name with `module avail Python` before the first run.
-export PYTHON_MODULE=Python/3.12.3-GCCcore-13.3.0
+# BMRC has no Python 3.12 module (checked 2026-12-15); requirements.txt pins numpy and scipy for 3.11.
+export PYTHON_MODULE=Python/3.11.3-GCCcore-12.3.0
 export PI_PARTITION=long
 export PI_CONSTRAINT=skl-compat
 export PI_MAX_TIME=10-00:00:00

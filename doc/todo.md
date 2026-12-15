@@ -33,12 +33,13 @@ Build, once those are settled:
 - [x] CPU determinism (torch, LightGBM, and the elastic net's saga, seeded), fixed threads, per-cell sharding and a
       merge step (`06_rerun.py` `cell` / `finalize`); figure names with the time of day; learning-curve shares weighted
       equally; ICI and calibration in the metrics; the clean-tree guard (`launch/`).
-- [ ] **[owner]** `make hrs-new-diabetes-counts`, then add `new_diabe` to the `rerun` profile's conditions if they allow.
-- [ ] Python 3.12 environment for BMRC (numpy 2.5 has no 3.11 wheel); run the suite under it.
+- [x] `new_diabe` in the `rerun` conditions (counts 2026-12-14 allow it; Gate 2).
+- [x] Cluster Python: BMRC has no 3.12 module (2026-12-15), so `Python/3.11.3-GCCcore-12.3.0` with numpy 2.4.6 and
+      scipy 1.17.1 (`requirements.txt`); the full suite passes under that set.
 - [x] The cluster conductor, BMRC first (`run.sh`, `launch/`, from `aleatoric_luck`: one worker per core claiming cells
       from a shared counter, resume, finalize once all are done); EuroHPC later (a site profile).
-- [ ] **[owner]** BMRC: confirm the Python 3.12 module name in `launch/profiles/bmrc.sh`; upload the data after the
-      licence check; a timing run (`--max-cells 4`), then development per cohort (`launch/README.md`).
+- [ ] **[owner]** BMRC: upload the data after the
+      licence check; a timing run (`--max-cells 6`), then development per cohort (`launch/README.md`).
 
 ---
 
@@ -199,9 +200,10 @@ Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed t
 
 ### Gate 4. Governance and BMRC pre-flight (owner)
 - [ ] Licence check (Q1, Q23); `chmod 700` (or the project group) on `<parent>/pseudo_image_data/`.
-- [ ] `module avail Python` against `launch/profiles/bmrc.sh`; `sinfo -h -N -p long -o "%c|%m|%Z"` for outlier nodes
+- [x] `module avail Python`: BMRC has 3.11.3, not 3.12 (2026-12-15); the profile and pins now use 3.11.
+- [ ] `sinfo -h -N -p long -o "%c|%m|%Z"` for outlier nodes
       (worker sizing takes the smallest node and does not filter by the constraint).
-- [ ] Dry run, then the 4-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
+- [ ] Dry run, then the 6-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
       seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`; multi-node claiming.
 
 ### Gate 5. Documentation (done 2026-12-14)
