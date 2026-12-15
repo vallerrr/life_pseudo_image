@@ -39,7 +39,7 @@ import itertools
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import torch
@@ -994,14 +994,16 @@ def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[st
 
 def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
              maps: MapTotals, seed: int | None = None,
-             predictions_out: dict[str, np.ndarray] | None = None, explain_maps: bool = True) -> dict[str, Any]:
+             predictions_out: dict[str, np.ndarray] | None = None, explain_maps: bool = True,
+             progress: Callable[[str, float], None] | None = None) -> dict[str, Any]:
     """Fit every model on ``train``, score on ``test``, add each network's maps to ``maps``.
 
     Map names are ``<network>/<kind>/<group>``: kinds ``eg_signed`` and ``eg_abs``; groups ``cases``, ``controls`` and ``all``. Every network is
     a :func:`fit_ensemble`; its maps and its sanity controls are the ensemble's (member means). ``seed``: a D60
     cell's seed (shared_design); by default the fold's own, as every run before D60. ``predictions_out``, when
     given, receives each model's test-fold P(case) (per person: never put into a report, D22). ``explain_maps``
-    False skips the maps and their sanity controls (D60, Gate 2: development repeats after the first).
+    False skips the maps and their sanity controls (D60, Gate 2: development repeats after the first). ``progress``,
+    when given, is called with each stage's name and seconds as it ends (benchmarks, each network, its maps).
     """
     if seed is None:
         seed = seed_for(data.condition, data.status_bin, f"fold{fold}")
@@ -1013,6 +1015,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
         predictions, out["benchmarks"], out["seconds"]["benchmarks"] = fit_benchmarks(data, train, test, config, seed, inner)
         for name, p in predictions.items():
             out["metrics"][name] = classification_metrics(y_test, p, flag_share=float(y_train.mean()))
+        if progress:
+            progress("benchmarks", float(sum(out["seconds"]["benchmarks"].values())))
     else:
         predictions = {}
 
@@ -1040,6 +1044,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
             out[network]["image_scaling"] = {"method": scaler.image.method, **{
                 k: v for k, v in scaler.image.stats().items() if k not in ("minimum", "maximum")}}
         out["seconds"][network] = time.perf_counter() - start
+        if progress:
+            progress(f"{network} search and fit", out["seconds"][network])
         if not explain_maps:
             continue
 
@@ -1079,6 +1085,8 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
             shuffled_model = fit_ensemble(data, train, network, hyper, config, net_seed + 6, y_override=shuffled)
             compare("label_random", shuffled_model)
         out["seconds"][f"{network}_maps"] = time.perf_counter() - start
+        if progress:
+            progress(f"{network} maps and controls", out["seconds"][f"{network}_maps"])
     if data.label_age is not None:  # the canvas test: does a model beat age within an age band?
         out["auc_by_age"] = auc_by_age(y_test, data.label_age[test], predictions)
     if predictions_out is not None:

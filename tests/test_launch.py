@@ -74,6 +74,9 @@ def test_one_worker_per_physical_core_as_memory_allows():
     args = bootstrap.worker_arguments(spec, "/env/bin/python", geometry=lambda partition: nodes)
     assert "--ntasks-per-node=23" in args  # 96000 MB / 4096 MB = 23 < 24 physical cores
     assert "--cpus-per-task=2" in args and "--constraint=skl-compat" in args and args[-1] == ""
+    timing = {**spec, "rerun": {"max_cells": 6}}  # 6 cells over 2 nodes: 3 workers a node, not 23
+    args = bootstrap.worker_arguments(timing, "/env/bin/python", geometry=lambda partition: nodes)
+    assert "--ntasks-per-node=3" in args and f"--mem={3 * 4096}M" in args and args[-1] == "6"
 
 
 def _claims(path, n, out):
@@ -125,8 +128,10 @@ def test_two_workers_share_a_run_and_it_finalizes(tmp_path):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for rank in (0, 1)]
     logs = [w.communicate(timeout=600) for w in workers]
     assert all(w.returncode == 0 for w in workers), logs
-    computed = [line for out, _ in logs for line in out.splitlines() if ": cell " in line]
+    computed = [line for out, _ in logs for line in out.splitlines() if ": cell " in line and " done " in line]
     assert len(computed) == 7 and len({line.split("cell ")[1].split()[0] for line in computed}) == 7
+    stages = [line for out, _ in logs for line in out.splitlines() if " search and fit " in line]
+    assert len(stages) == 7 * 2  # smoke: cnn and rnn, one progress line each per cell
     assert "8 of 8 cells done; 0 failures" in _run("status", "--run-dir", run).stdout
     assert _run("finalize", "--run-dir", run, "--report-dir", reports).returncode == 0
     assert json.loads((run / "finalized.json").read_text())["config_hash"] == plan["config_hash"]

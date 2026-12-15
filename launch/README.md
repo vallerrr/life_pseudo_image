@@ -33,7 +33,7 @@ bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --tasks dia
   --nodes 1 --time 1-00:00:00 --max-cells 6
 ```
 
-Cells with maps go first, so these 6 are the task's 5 repeat-0 cells (with Expected Gradients maps and the label-shuffle control) and one later-repeat cell (fit and score only). Read the seconds of each cell in `logs/work-JOBID.out` and the job's memory (`sacct -j JOBID -o MaxRSS`). Then size `--nodes`, `--time` and `--memory` for the full run.
+A timing run asks for only as many workers as it has cells (here 6 cores). Cells with maps go first, so these 6 are the task's 5 repeat-0 cells (with Expected Gradients maps and the label-shuffle control) and one later-repeat cell (fit and score only). Read the seconds of each cell in `RUN_DIR/logs/work-JOBID.out` (the logs are in the run directory, not the checkout) and the job's memory (`sacct -j JOBID -o MaxRSS`). Then size `--nodes`, `--time` and `--memory` for the full run.
 
 **2. Development, one cohort at a time:**
 
@@ -63,8 +63,8 @@ The launcher prints the run directory, `<data>/analysis/rerun/<cohort>_<profile>
 
 | Log | Written by |
 |---|---|
-| `logs/bootstrap-JOBID.out` / `.err` | Building the environment, `prepare` (datasets, plan, config hash) and submitting the workers |
-| `logs/work-JOBID.out` / `.err` | The workers (one line per cell: rank, cell index, seconds), then `status` and `finalize` |
+| `RUN_DIR/logs/bootstrap-JOBID.out` / `.err` | Building the environment, `prepare` (datasets, plan, config hash) and submitting the workers |
+| `RUN_DIR/logs/work-JOBID.out` / `.err` | The workers (a line as each stage of a cell ends: benchmarks, each network's search and fit, its maps; then `cell N done` with the cell's seconds), then `status` and `finalize` |
 
 Progress: `python src/data_analysis/06_rerun.py status --run-dir RUN` reports the cells done and the failures logged.
 

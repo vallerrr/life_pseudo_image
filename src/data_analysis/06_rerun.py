@@ -227,8 +227,9 @@ def maps_on(entry: dict[str, Any], config: dict[str, Any]) -> bool:
     return entry["stage"] == LOCKBOX or entry["repeat"] < config["attribution"].get("development_repeats", float("inf"))
 
 
-def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], index: int) -> bool:
-    """Compute cell ``index`` of the plan unless it is done; True if it was computed now."""
+def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], index: int, prefix: str = "") -> bool:
+    """Compute cell ``index`` of the plan unless it is done; True if it was computed now. Each stage's end is
+    printed as it happens (``prefix``, then the cell, the stage and its seconds), so a long cell shows progress."""
     entry = plan["cells"][index]
     record_path, arrays_path = cell_paths(run_dir, entry)
     if record_path.exists():
@@ -242,7 +243,8 @@ def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], in
     # below `attribution.development_repeats` (Gate 2: repeat 0 only).
     fold = cell.fold if cell.repeat == 0 else -1
     result = run_fold(data, fold, cell.train, cell.test, config, maps, seed=cell.seed, predictions_out=predictions,
-                      explain_maps=maps_on(entry, config))
+                      explain_maps=maps_on(entry, config),
+                      progress=lambda stage, seconds: print(f"{prefix}cell {index} {stage} {seconds:.0f} s", flush=True))
     names = sorted(maps.sums)
     arrays = {"test": cell.test.astype(np.int64), "models": np.array(sorted(predictions)),
               **{f"p/{m}": predictions[m].astype(np.float64) for m in predictions},
@@ -336,7 +338,7 @@ def work(args, config: dict[str, Any]) -> None:
         index = int(order[position])
         start = time.perf_counter()
         try:
-            compute_cell(args.run_dir, plan, frozen, index)
+            compute_cell(args.run_dir, plan, frozen, index, prefix=f"rank {rank}: ")
         except Exception as error:  # noqa: BLE001 -- a message or traceback can carry a person's values
             if args.debug:
                 raise
@@ -344,7 +346,7 @@ def work(args, config: dict[str, Any]) -> None:
                 handle.write(json.dumps({"index": index, "rank": rank, **error_location(error)}) + "\n")
             print(f"rank {rank}: cell {index} FAILED", flush=True)
             continue
-        print(f"rank {rank}: cell {index} {time.perf_counter() - start:.0f} s", flush=True)
+        print(f"rank {rank}: cell {index} done {time.perf_counter() - start:.0f} s", flush=True)
 
 
 # --- finalize --------------------------------------------------------------------------------

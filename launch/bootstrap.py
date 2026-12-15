@@ -133,6 +133,8 @@ def worker_arguments(spec, python, *, geometry=resources.node_geometry):
     per_node = min(min(int(node["cpu"]) // threads, int(float(node["mem"]) // memory)) for node in nodes)
     if per_node < 1:
         raise ValueError("No node of the partition fits one worker with the requested --memory")
+    if spec["rerun"].get("max_cells"):  # a timing run: no idle workers holding cores
+        per_node = min(per_node, -(-int(spec["rerun"]["max_cells"]) // int(cluster["nodes"])))
     output = Path(spec["output"])
     arguments = ["--nodes=" + str(cluster["nodes"]), "--ntasks-per-node=" + str(per_node),
                  "--cpus-per-task=" + str(threads), "--mem=" + str(int(per_node * memory)) + "M",
