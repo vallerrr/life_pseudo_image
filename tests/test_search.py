@@ -122,3 +122,6 @@ def test_the_tpe_search_repeats_exactly_and_returns_its_best_trial():
                 progress=lambda stage, seconds: lines.append((stage, seconds)))[1] == log  # logging changes nothing
     assert [stage.split()[:3] for stage, _ in lines] == [["rnn", "trial", f"{i}/4"] for i in range(1, 5)]
     assert all(len(stage.split()[4].split(",")) == 2 and seconds >= 0 for stage, seconds in lines)  # 2 inner fits
+    own = copy.deepcopy(config)
+    own["networks"]["rnn"]["search"] = {"trials": 3}  # a network's own budget wins; startup_trials stays the run's
+    assert len(tune(data, rows, "rnn", own, seed=11)[1]) == 3

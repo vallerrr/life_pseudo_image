@@ -206,16 +206,22 @@ Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed t
 - [ ] Dry run, then the 6-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
       seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`; multi-node claiming.
       First attempt (job 37986442, 2026-12-15/16): no cell finished within its 24 h limit, so nothing was
-      written. Rerun with `--time 3-00:00:00` and the per-trial log lines (seconds and each inner fit's best epoch).
-- [ ] **Trim the network search before the development hash is frozen** (decide from the per-trial lines).
+      written. Second (attempt 38067046, per-trial lines): benchmarks ~8 min, `rnn` search + fit ~1 h, maps ~4 min,
+      CNN trials 6-78 min each (40 would be ~15-20 h); cancelled for the trim below.
+- [x] **Trim the network search before the development hash is frozen** (decided 2026-12-16 from the per-trial
+      lines: the CNN only, 20 trials, width {16, 32}; GRUs keep 40. D60 in `decisions_shared.md`). Next: a
+      timing run of the trimmed config (`records`, CNN ensemble and maps, MaxRSS), then development.
       At 40 trials × 3 inner fits + 5 members, up to 200 epochs each, three networks, a cell takes >24 h on one
       core, so HRS development needs ~11,000–18,000 core-hours (BCS70 on top). Options, least change to the
       design first:
       1. Optuna pruning: stop a trial after its first inner fold when it is clearly worse than the median.
       2. Search-only early stopping: e.g. `max_epochs` 100, `patience` 10 in the inner fits; the final ensemble unchanged.
       3. Fewer trials: 25 (startup 8) instead of 40.
-      4. If still too slow: 2 inner folds, or fewer threads' worth of networks per cell (`records` lockbox-only).
+      4. If still too slow: 2 inner folds, or the `records` network on the lockbox only.
       Each one changes the config hash; record the choice in D60 and `decisions_shared.md`.
+      BMRC (2026-12-16): QOS `normal`, 600 CPUs per user; `long` MaxTime 10 days. So the untrimmed search fits
+      (HRS development on 19 nodes × 24, every cell at once, ~2 days); trimming now saves the project's fair
+      share (mills.prj FairShare 0.68; the run would be ~25× its recent usage), not feasibility.
 
 ### Gate 5. Documentation (done 2026-12-14)
 - [x] D60 header, comparator bullet, TPE budget per cell; this file's A0/A1; `doc/data/` status headers and the

@@ -630,8 +630,11 @@ profiles:
           cell_mask: [0.0, 0.1, 0.2]
       cnn:
         architecture: *cnn_arch
+        # Trimmed 2026-12-16 (timing run): the CNN costs 35-150x the GRU per batch and width 64 doubles it again,
+        # so a 40-trial search took ~15-20 h a cell. Widths of the old grid, 20 trials; the GRUs keep 40.
+        search: {trials: 20, startup_trials: 8}
         space:
-          width: [16, 32, 64]
+          width: [16, 32]
           dropout: {low: 0.0, high: 0.4}
           weight_decay: {low: 1.0e-6, high: 1.0e-2, log: true}
           lr: {low: 1.0e-4, high: 3.0e-3, log: true}

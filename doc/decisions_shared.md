@@ -2105,6 +2105,12 @@ rerun moves to EuroHPC CPU nodes.
   or hidden {16, 32, 64}, GRU layers 1–2, dropout 0–0.4, AdamW weight decay 1e-6–1e-2 (log), learning rate
   1e-4–3e-3 (log), batch {128, 256, 512}, constant or cosine schedule, final-state or attention pooling, statics at
   the head or at every step, random cell masking {0, 0.1, 0.2}. One stopping criterion (loss); no SWA.
+  *Trimmed 2026-12-16 (BMRC timing run, before the development hash was frozen):* the attention CNN gets **20 trials
+  (8 random first) and width {16, 32}**, the old grid's widths; the GRUs (`rnn`, `records`) keep 40 trials and
+  their space. Why: per batch on one core the CNN costs 35–150× the GRU (14 ms vs 485 / 1,007 / 2,141 ms at width
+  16 / 32 / 64), so its 40-trial search took ~15–20 h of a ~20–25 h cell, while the GRU's took ~1 h; across 40
+  GRU trials the inner log loss moved only ~0.002–0.004. HRS development falls from ~11,000 to ~4,500 core-hours.
+  The CNN is secondary, so the primary comparison is unchanged.
 * **Benchmarks unchanged** (the 2026-12-01 freeze stands; LightGBM keeps its 8-point grid). Caveat: networks get ~40
   trials and LightGBM 8 grid points, so a network win can be read as unequal tuning; a tie is not weakened by it.
 * **Ensembles** stay D56's K = 5; no extra seeds. **EG maps** only in frozen final runs, never inside tuning trials.

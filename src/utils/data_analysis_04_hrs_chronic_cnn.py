@@ -982,11 +982,13 @@ def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[st
     """D60's network search: Optuna TPE over the network's ``space``, ``search.trials`` trials, each scored by mean
     inner-fold log loss on the same household folds a grid uses. Sequential and seeded from ``seed``, so a cell
     repeats its search exactly. Returns the best trial's values and the trial log (values, loss), in trial order.
-    ``progress`` gets a line per trial: its number, each inner fit's best epoch, its loss, and its seconds."""
+    ``progress`` gets a line per trial: its number, each inner fit's best epoch, its loss, and its seconds.
+    The budget is ``search`` (``trials``, ``startup_trials``), updated by the network's own ``search`` if it has one."""
     import optuna
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    space, spec = config["networks"][network]["space"], config.get("search", {})
+    space = config["networks"][network]["space"]
+    spec = {**config.get("search", {}), **config["networks"][network].get("search", {})}
     inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed)
 
     trials = int(spec.get("trials", 40))
