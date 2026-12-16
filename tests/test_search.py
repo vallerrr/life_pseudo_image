@@ -117,3 +117,8 @@ def test_the_tpe_search_repeats_exactly_and_returns_its_best_trial():
     winner = min(log, key=lambda t: t["inner_log_loss"])
     assert {k: winner[k] for k in best} == best
     assert 1.0e-6 <= best["weight_decay"] <= 1.0e-2 and best["cell_mask"] in (0.0, 0.2)
+    lines = []
+    assert tune(data, rows, "rnn", copy.deepcopy(config), seed=11,
+                progress=lambda stage, seconds: lines.append((stage, seconds)))[1] == log  # logging changes nothing
+    assert [stage.split()[:3] for stage, _ in lines] == [["rnn", "trial", f"{i}/4"] for i in range(1, 5)]
+    assert all(len(stage.split()[4].split(",")) == 2 and seconds >= 0 for stage, seconds in lines)  # 2 inner fits

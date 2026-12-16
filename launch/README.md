@@ -64,7 +64,7 @@ The launcher prints the run directory, `<data>/analysis/rerun/<cohort>_<profile>
 | Log | Written by |
 |---|---|
 | `RUN_DIR/logs/bootstrap-JOBID.out` / `.err` | Building the environment, `prepare` (datasets, plan, config hash) and submitting the workers |
-| `RUN_DIR/logs/work-JOBID.out` / `.err` | The workers (a line as each stage of a cell ends: benchmarks, each network's search and fit, its maps; then `cell N done` with the cell's seconds), then `status` and `finalize` |
+| `RUN_DIR/logs/work-JOBID.out` / `.err` | The workers (a line as each stage of a cell ends: benchmarks, each search trial with its inner fits' best epochs, each network's search and fit, its maps; then `cell N done` with the cell's seconds), then `status` and `finalize` |
 
 Progress: `python src/data_analysis/06_rerun.py status --run-dir RUN` reports the cells done and the failures logged.
 

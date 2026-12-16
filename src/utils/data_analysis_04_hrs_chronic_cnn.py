@@ -927,15 +927,18 @@ def members_mean(per_fold: list[dict[str, Any]], networks) -> dict[str, dict[str
             for net in networks if "members" in per_fold[0].get(net, {})}
 
 
-def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int) -> tuple[dict[str, Any], list]:
+def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int,
+         progress: Callable[[str, float], None] | None = None) -> tuple[dict[str, Any], list]:
     """Pick hyperparameters by mean inner-fold log loss. Inner scores are never reported as results.
+
+    ``progress``: as :func:`run_fold`'s, called after each search trial (D60's search only).
 
     Each inner fit trains on its fit part and early-stops on its validation part, as LightGBM's
     tuning does (D56). With ``ensemble_folds: 1`` the fit part is split again for early stopping,
     as in every run before D56.
     """
     if "space" in config["networks"][network]:
-        return search(data, rows, network, config, seed)
+        return search(data, rows, network, config, seed, progress)
     grid = _grid(config["networks"][network]["grid"])
     if len(grid) == 1:
         return grid[0], []
@@ -947,8 +950,9 @@ def tune(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str,
 
 
 def _inner_loss(data: ChronicDataset, rows: np.ndarray, inner: list, network: str, hyper: dict[str, Any],
-                config: dict[str, Any], seed: int) -> float:
-    """Mean validation log loss of ``hyper`` over the inner folds; fold ``k`` fits with seed ``seed + k``."""
+                config: dict[str, Any], seed: int, epochs: list[int] | None = None) -> float:
+    """Mean validation log loss of ``hyper`` over the inner folds; fold ``k`` fits with seed ``seed + k``.
+    ``epochs``, when given, receives each inner fit's best epoch (the ensemble path only)."""
     legacy = ensemble_size(config) == 1
     losses = []
     for k, (fit_idx, val_idx) in enumerate(inner):
@@ -956,7 +960,9 @@ def _inner_loss(data: ChronicDataset, rows: np.ndarray, inner: list, network: st
             model, scaler, _ = _fit_network(data, rows[fit_idx], network, hyper, config, seed + k)
         else:
             scaler = fit_scaler(data, rows[fit_idx], image_scaling(config, network))
-            model, _ = _train(data, rows[fit_idx], rows[val_idx], scaler, network, hyper, config, seed + k)
+            model, best_epoch = _train(data, rows[fit_idx], rows[val_idx], scaler, network, hyper, config, seed + k)
+            if epochs is not None:
+                epochs.append(best_epoch)
         val_t = tensors(data, rows[val_idx], scaler)
         losses.append(log_loss(val_t[2].numpy(), np.clip(predict(model, *val_t[:2]), 1e-6, 1 - 1e-6), labels=[0, 1]))
     return float(np.mean(losses))
@@ -971,23 +977,32 @@ def _suggest(trial, name: str, spec: Any) -> Any:
     return trial.suggest_float(name, float(spec["low"]), float(spec["high"]), log=bool(spec.get("log", False)))
 
 
-def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int) -> tuple[dict[str, Any], list]:
+def search(data: ChronicDataset, rows: np.ndarray, network: str, config: dict[str, Any], seed: int,
+           progress: Callable[[str, float], None] | None = None) -> tuple[dict[str, Any], list]:
     """D60's network search: Optuna TPE over the network's ``space``, ``search.trials`` trials, each scored by mean
     inner-fold log loss on the same household folds a grid uses. Sequential and seeded from ``seed``, so a cell
-    repeats its search exactly. Returns the best trial's values and the trial log (values, loss), in trial order."""
+    repeats its search exactly. Returns the best trial's values and the trial log (values, loss), in trial order.
+    ``progress`` gets a line per trial: its number, each inner fit's best epoch, its loss, and its seconds."""
     import optuna
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     space, spec = config["networks"][network]["space"], config.get("search", {})
     inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed)
 
+    trials = int(spec.get("trials", 40))
+
     def objective(trial) -> float:
         hyper = {name: _suggest(trial, name, values) for name, values in space.items()}
-        return _inner_loss(data, rows, inner, network, hyper, config, seed + 7919 * (trial.number + 1))
+        start, epochs = time.perf_counter(), []
+        loss = _inner_loss(data, rows, inner, network, hyper, config, seed + 7919 * (trial.number + 1), epochs)
+        if progress:
+            progress(f"{network} trial {trial.number + 1}/{trials} epochs {','.join(map(str, epochs))} "
+                     f"loss {loss:.4f}", time.perf_counter() - start)
+        return loss
 
     sampler = optuna.samplers.TPESampler(seed=seed % 2**31, n_startup_trials=int(spec.get("startup_trials", 10)))
     study = optuna.create_study(direction="minimize", sampler=sampler)
-    study.optimize(objective, n_trials=int(spec.get("trials", 40)))
+    study.optimize(objective, n_trials=trials)
     log = [{**t.params, "inner_log_loss": t.value} for t in study.trials]
     return {name: study.best_trial.params[name] for name in space}, log
 
@@ -1031,7 +1046,7 @@ def run_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarra
     for network in config["networks"]:
         start = time.perf_counter()
         net_seed = network_seed(seed, network)
-        hyper, inner_scores = tune(data, train, network, config, net_seed)
+        hyper, inner_scores = tune(data, train, network, config, net_seed, progress)
         model = fit_ensemble(data, train, network, hyper, config, net_seed + 1)
         scaler = model.scaler
         image, static_t, _ = tensors(data, test, scaler)

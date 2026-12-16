@@ -205,6 +205,17 @@ Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed t
       (worker sizing takes the smallest node and does not filter by the constraint).
 - [ ] Dry run, then the 6-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
       seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`; multi-node claiming.
+      First attempt (job 37986442, 2026-12-15/16): no cell finished within its 24 h limit, so nothing was
+      written. Rerun with `--time 3-00:00:00` and the per-trial log lines (seconds and each inner fit's best epoch).
+- [ ] **Trim the network search before the development hash is frozen** (decide from the per-trial lines).
+      At 40 trials × 3 inner fits + 5 members, up to 200 epochs each, three networks, a cell takes >24 h on one
+      core, so HRS development needs ~11,000–18,000 core-hours (BCS70 on top). Options, least change to the
+      design first:
+      1. Optuna pruning: stop a trial after its first inner fold when it is clearly worse than the median.
+      2. Search-only early stopping: e.g. `max_epochs` 100, `patience` 10 in the inner fits; the final ensemble unchanged.
+      3. Fewer trials: 25 (startup 8) instead of 40.
+      4. If still too slow: 2 inner folds, or fewer threads' worth of networks per cell (`records` lockbox-only).
+      Each one changes the config hash; record the choice in D60 and `decisions_shared.md`.
 
 ### Gate 5. Documentation (done 2026-12-14)
 - [x] D60 header, comparator bullet, TPE budget per cell; this file's A0/A1; `doc/data/` status headers and the
