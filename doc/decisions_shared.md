@@ -2184,3 +2184,15 @@ the design (`shared_design`); the `rerun` profiles of 04 and 05 (every benchmark
 `cell`, `status`, `finalize`, `verdict`), whose statistics are in `shared_rerun`. A cell recomputed in a fresh process
 gives bit-identical predictions and maps. The BCS70 age-0 class: `birth_class` dropped from the statics, the image cell kept (above). The A0 diagnostic question is closed: D56 was met on read folds (option a), and
 the recipe is now frozen for development folds and the lockbox.
+
+*HRS development run (2026-12-17/18, BMRC; read 2026-12-19).* Report `06_rerun_hrs_development_20261218_215739`, config hash
+`e7736fa3e7308c48df16b40083ec21465f65fead76a2197bd2a1401e3efb58b3` (the HRS lockbox's `--frozen-hash`), all 450 cells
+from `9d43221` on 19 nodes, 4,746 CPU-hours. Before it, the CNN search was trimmed to 20 trials and width {16, 32}
+(*Network search* above). Result, descriptive (ledger): the image GRU is above both comparators on diabetes, heart,
+cancer and stroke (95% corrected-t intervals above 0), above the elastic net on ADL, level on death, unclear on new
+depression and wide on new diabetes; no task is below either comparator. It is within +0.000 to +0.005 AUC of the best
+other benchmark on 7 tasks, which are mostly the summary-feature models (LightGBM or logistic summary), so the claim is about models on the
+same cells, not about every benchmark; every benchmark is reported beside it. The records GRU matches the image GRU
+(≤ 0.003); the attention CNN trails it (death −0.006, stroke −0.011, dementia −0.036). Map controls: the image GRU
+fails only new diabetes (label control 0.28); the CNN and records GRU fail some label controls on the low-signal or
+small tasks (ledger). Their maps are not read. Next: BCS70 development, then both lockboxes, each opened once.

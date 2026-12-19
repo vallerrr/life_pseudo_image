@@ -38,8 +38,14 @@ Build, once those are settled:
       scipy 1.17.1 (`requirements.txt`); the full suite passes under that set.
 - [x] The cluster conductor, BMRC first (`run.sh`, `launch/`, from `aleatoric_luck`: one worker per core claiming cells
       from a shared counter, resume, finalize once all are done); EuroHPC later (a site profile).
-- [ ] **[owner]** BMRC: upload the data after the
-      licence check; a timing run (`--max-cells 6`), then development per cohort (`launch/README.md`).
+- [x] **[owner]** BMRC: upload the data; a timing run (`--max-cells 6`), then development per cohort.
+      HRS development done 2026-12-18 (`06_rerun_hrs_development_20261218_215739`, hash `e7736fa3e7308c48df16b40083ec21465f65fead76a2197bd2a1401e3efb58b3`;
+      read 2026-12-19, ledger). BCS70 development running (started 2026-12-19).
+- [ ] Read the BCS70 development report into the ledger; record its config hash.
+- [ ] Open both lockboxes once, after BCS70 development is read and before anything else changes:
+      `--stage lockbox --frozen-hash <cohort's development hash>`, HRS 90 cells (9 tasks × 10 seeds), BCS70 80;
+      then `06_rerun.py verdict --report <hrs lockbox> <bcs70 lockbox>`.
+- [ ] Wire the secondary analyses to `shared_design` (development rows only, 10 repeats); never on the lockbox.
 
 ---
 
@@ -203,8 +209,12 @@ Gates before launching the D60 rerun on BMRC: 1–3 locally, a clean committed t
 - [x] `module avail Python`: BMRC has 3.11.3, not 3.12 (2026-12-15); the profile and pins now use 3.11.
 - [ ] `sinfo -h -N -p long -o "%c|%m|%Z"` for outlier nodes
       (worker sizing takes the smallest node and does not filter by the constraint).
-- [ ] Dry run, then the 6-cell timing run on `diabe`: the venv builds from the login-node wheels; `pytest` in it;
-      seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`; multi-node claiming.
+- [x] Dry run, then the 6-cell timing run: the venv builds from the login-node wheels; `pytest` in it;
+      seconds per cell, `failures-r*.jsonl`, `sacct -o MaxRSS`. Multi-node claiming is first exercised by development.
+      Third attempt (job 38100761, 2026-12-16/17, trimmed CNN, `9d43221`): 6 repeat-0 cells (with maps), all done,
+      0 failures, 30,557-37,404 s (8.5-10.4 h) each. Per cell: benchmarks ~8 min; `rnn` 1.1-1.5 h + maps ~4 min;
+      `cnn` 5.1-7.3 h + maps 23-48 min; `records` 0.8-1.6 h + maps ~4 min. MaxRSS 2.0 GiB per worker (4G is enough).
+      HRS development: ~450 x 9 h = ~4,000-4,500 core-hours; 19 nodes x 24 runs every cell at once.
       First attempt (job 37986442, 2026-12-15/16): no cell finished within its 24 h limit, so nothing was
       written. Second (attempt 38067046, per-trial lines): benchmarks ~8 min, `rnn` search + fit ~1 h, maps ~4 min,
       CNN trials 6-78 min each (40 would be ~15-20 h); cancelled for the trim below.
