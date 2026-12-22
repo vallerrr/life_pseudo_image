@@ -2191,7 +2191,7 @@ from `9d43221` on 19 nodes, 4,746 CPU-hours. Before it, the CNN search was trimm
 (*Network search* above). Result, descriptive (ledger): the image GRU is above both comparators on diabetes, heart,
 cancer and stroke (95% corrected-t intervals above 0), above the elastic net on ADL, level on death, unclear on new
 depression and wide on new diabetes; no task is below either comparator. It is within +0.000 to +0.005 AUC of the best
-other benchmark on 7 tasks, which are mostly the summary-feature models (LightGBM or logistic summary), so the claim is about models on the
+other benchmark on 6 tasks (+0.009 on new diabetes; count corrected 2026-12-22), which are mostly the summary-feature models (LightGBM or logistic summary), so the claim is about models on the
 same cells, not about every benchmark; every benchmark is reported beside it. The records GRU matches the image GRU
 (≤ 0.003); the attention CNN trails it (death −0.006, stroke −0.011, dementia −0.036). Map controls: the image GRU
 fails only new diabetes (label control 0.28); the CNN and records GRU fail some label controls on the low-signal or
