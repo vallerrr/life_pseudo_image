@@ -40,8 +40,9 @@ Build, once those are settled:
       from a shared counter, resume, finalize once all are done); EuroHPC later (a site profile).
 - [x] **[owner]** BMRC: upload the data; a timing run (`--max-cells 6`), then development per cohort.
       HRS development done 2026-12-18 (`06_rerun_hrs_development_20261218_215739`, hash `e7736fa3e7308c48df16b40083ec21465f65fead76a2197bd2a1401e3efb58b3`;
-      read 2026-12-19, ledger). BCS70 development running (started 2026-12-19).
-- [ ] Read the BCS70 development report into the ledger; record its config hash.
+      read 2026-12-19, ledger). BCS70 development done 2026-12-21 (`06_rerun_bcs70_development_20261221_075519`,
+      hash `20b20c6031afa6f5929d23959e7e9060d6689e548b9aa5c1a84d7281f03edf60`; read 2026-12-22, ledger).
+- [x] Read the BCS70 development report into the ledger; record its config hash (2026-12-22).
 - [ ] Open both lockboxes once, after BCS70 development is read and before anything else changes:
       `--stage lockbox --frozen-hash <cohort's development hash>`, HRS 90 cells (9 tasks × 10 seeds), BCS70 80;
       then `06_rerun.py verdict --report <hrs lockbox> <bcs70 lockbox>`.

@@ -2196,3 +2196,15 @@ same cells, not about every benchmark; every benchmark is reported beside it. Th
 (≤ 0.003); the attention CNN trails it (death −0.006, stroke −0.011, dementia −0.036). Map controls: the image GRU
 fails only new diabetes (label control 0.28); the CNN and records GRU fail some label controls on the low-signal or
 small tasks (ledger). Their maps are not read. Next: BCS70 development, then both lockboxes, each opened once.
+
+*BCS70 development run (2026-12-20/21, BMRC; read 2026-12-22).* Report `06_rerun_bcs70_development_20261221_075519`, config hash
+`20b20c6031afa6f5929d23959e7e9060d6689e548b9aa5c1a84d7281f03edf60` (the BCS70 lockbox's `--frozen-hash`), all 400 cells
+from `9d43221` on 17 nodes, 1,364 CPU-hours (cells 1.6–5.9 h). Result, descriptive (ledger): the image GRU is above
+LightGBM cells on hypertension and new malaise and above the elastic net on obesity, new malaise, disability, not working
+and benefits (95% corrected-t intervals above 0); no task is below either comparator, so the descriptive verdict is a
+win against both. As in HRS it is level with the best other benchmark (−0.003 to +0.008; LightGBM cells is the best
+benchmark on obesity, not working and benefits, the summary or window logistic models elsewhere). The records GRU and the
+attention CNN are within 0.006 of it. Map controls: the image GRU fails the label control on hypertension (0.23) and not
+working (0.30), the records GRU on hypertension and new malaise; the CNN passes all. Their maps are not read. The diabetes
+and new-malaise lockboxes hold 52 and 57 cases, so their lockbox intervals will be wide. Next: both lockboxes, each opened
+once with its development hash, then `verdict` over the two.
