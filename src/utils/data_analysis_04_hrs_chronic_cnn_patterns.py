@@ -353,7 +353,7 @@ def accumulation_figure(section: dict[str, Any], style: dict[str, Any]):
     names = [g for g in s["groups"] if g.startswith("accumulation/")]
     fig = Figure(figsize=(style["figsize"][0], style["figsize"][1] * 0.8), dpi=style["dpi"])
     left, right = fig.subplots(1, 2)
-    colors = style["colors"]
+    colors = style["series_colors"]
     x = np.arange(len(names))
     rate = [_num(s["groups"][g].get("rate")) for g in names]
     left.plot(x, rate, "k-o", label="observed", linewidth=2)
@@ -393,7 +393,7 @@ def events_figure(section: dict[str, Any], style: dict[str, Any], metric: str = 
     names = [c for c in s["contrasts"] if c.startswith("events/")]
     fig = Figure(figsize=(style["figsize"][0] * 0.75, max(4, 0.24 * len(names) + 1.5)), dpi=style["dpi"])
     ax = fig.subplots()
-    colors = style["colors"]
+    colors = style["series_colors"]
     ref = s["primary"]
     for i, net in enumerate(s["networks"]):
         offset, label = (i - (len(s["networks"]) - 1) / 2) * 0.22, net

@@ -9,16 +9,27 @@
 
 style:
   base:
-    colors:
-      - "#255F85"   # 0 upstream / primary
-      - "#2A9D8F"   # 1 midstream / secondary
-      - "#E9C46A"   # 2 highlight
-      - "#E76F51"   # 3 downstream / alert
+    # The project palette (adopted 2026-12-23), in this order; roles below index into it.
+    colors: &project_palette
+      - "#E66859"   # 0 red: accent / alert / downstream
+      - "#FEE7BA"   # 1 cream: pale fill, diverging midpoint
+      - "#75BBD4"   # 2 light blue: midstream
+      - "#74ADD1"   # 3 sky blue
+      - "#416FA0"   # 4 blue: primary / upstream
+      - "#274668"   # 5 navy: deep / death
+      - "#F2B4AC"   # 6 pink: pale accent
+    # The only greys (shared_style.NEUTRALS).
+    neutral_colors:
+      missing: "#B7B7B7"
+      muted:   "#555555"
+      light:   "#E5E5E5"
+    # Lines, markers and categories, in order: the palette minus the cream, which is too pale on white.
+    series_colors: [4, 0, 5, 2, 6, 3]
     roles:
-      disease: 0
-      attrition: 1
-      emphasis: 2
-      death: 3
+      disease: 4
+      attrition: 2
+      emphasis: 0
+      death: 5
       footer: "#555555"
     figsize: [12, 7]
     title_fs: 16
@@ -57,16 +68,16 @@ style:
       footer_fs: 8
       annotation_fs: 8
       # Signed channel values: a diverging ramp, two hues about a neutral midpoint.
-      image_colors: [0, "#EFEEEC", 3]
-      missing_color: "#A29C94"      # a cell with no value: hatched in figures, gray in the export
+      image_colors: [4, 1, 0]
+      missing_color: "#B7B7B7"      # a cell with no value: hatched in figures, gray in the export
       absent_color: "#000000"       # export only: a year outside the person's ages 50-90
-      separator_color: "#B4B0AA"
+      separator_color: "#E5E5E5"
       axis_color: "#555555"
       # Identity, top to bottom: upstream, midstream, downstream. Carried by the
       # stream labels as well as by colour, so the hierarchy is never colour-alone.
-      stream_colors: [0, 1, 3]
+      stream_colors: [4, 2, 0]
       # At risk / left the panel / disease / death, in status-code order.
-      status_colors: ["#B7C3CB", "#6F6A63", 0, 3]
+      status_colors: ["#E5E5E5", "#555555", 4, 5]
 
     # Analysis 02: the 2D pseudo-image CNN -- attribution against truth, calibration.
     02_pseudo_image_cnn:
@@ -74,7 +85,7 @@ style:
       figsize_square: [5.5, 5.0]
       savedir: "output/figures/data_analysis/02_pseudo_image_cnn"
       map_cmap: "magma"             # every map here is non-negative
-      separator_color: "#B4B0AA"
+      separator_color: "#E5E5E5"
 
     # Analysis 04: HRS chronic disease CNN -- activation maps drawn from a run report.
     04_hrs_chronic_cnn:
@@ -83,15 +94,15 @@ style:
       savedir: "output/figures/data_analysis/04_hrs_chronic_cnn"
       map_cmap: "magma"             # Grad-CAM is non-negative
       share_cmap: "Blues"           # share of people observing a cell, 0-1; not gray, which means suppressed
-      missing_color: "#A29C94"      # suppressed or never-asked cell, as in the 00 images
+      missing_color: "#B7B7B7"      # suppressed or never-asked cell, as in the 00 images
       diverging_cmap: "RdBu_r"      # differences and signed attributions, centred on 0
-      separator_color: "#B4B0AA"
+      separator_color: "#E5E5E5"
 
     # Analysis 05: BCS70 on the analysis-04 models -- the average life image per task, sweeps as columns.
     05_bcs70_cnn:
       figsize_average: [15.0, 5.0]  # four panels in a row; at most 10 sweep columns each
       savedir: "output/figures/data_analysis/05_bcs70_cnn"
       share_cmap: "Blues"
-      missing_color: "#A29C94"
+      missing_color: "#B7B7B7"
       diverging_cmap: "RdBu_r"
-      separator_color: "#B4B0AA"
+      separator_color: "#E5E5E5"

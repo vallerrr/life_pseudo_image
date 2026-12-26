@@ -73,6 +73,14 @@ def load_style(notebook: str | None = None) -> dict[str, Any]:
     return _resolve(style)
 
 
+def neutrals() -> dict[str, str]:
+    """The project's only greys, ``style.base.neutral_colors``: ``missing``, ``muted`` and ``light``."""
+    return dict(_raw_settings()["style"]["base"]["neutral_colors"])
+
+
+NEUTRALS: dict[str, str] = neutrals()
+
+
 def savedir(style: dict[str, Any]) -> Any:
     """Absolute save directory for a resolved style, relative to the repo root."""
     return P.PROJECT_ROOT / style["savedir"]

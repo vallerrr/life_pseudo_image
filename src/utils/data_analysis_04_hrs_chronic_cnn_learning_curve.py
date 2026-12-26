@@ -190,7 +190,7 @@ def learning_curve_figure(section: dict[str, Any], style: dict[str, Any]):
 
     summary = section["summary"]
     curve, gaps = summary["curve"], summary["gaps"]
-    colors = style["colors"]
+    colors = style["series_colors"]
     fig = Figure(figsize=(style["figsize"][0], style["figsize"][1] * 0.55), dpi=style["dpi"])
     axes = fig.subplots(1, 2)
     networks = list(gaps)

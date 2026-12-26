@@ -265,7 +265,7 @@ def stability_figures(section: dict[str, Any], meta: dict[str, Any], style: dict
 
     summary = section["summary"]
     figs: dict[str, Any] = {}
-    colors = style["colors"]
+    colors = style["series_colors"]
 
     keys = list(summary["seed"])
     fig = Figure(figsize=(style["figsize"][0], style["figsize"][1] * 0.55), dpi=style["dpi"])

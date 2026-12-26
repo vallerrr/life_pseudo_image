@@ -408,7 +408,7 @@ def subgroup_figure(section: dict[str, Any], style: dict[str, Any]):
     networks = [m for m in s["disagreement"] if m not in ("reference", "top_share")]
     fig = Figure(figsize=(style["figsize"][0] * 0.7, max(4, 0.22 * len(names) + 1.5)), dpi=style["dpi"])
     ax = fig.subplots()
-    colors = style["colors"]
+    colors = style["series_colors"]
     for i, net in enumerate(networks):
         offset = (i - (len(networks) - 1) / 2) * 0.25
         for j, name in enumerate(names):

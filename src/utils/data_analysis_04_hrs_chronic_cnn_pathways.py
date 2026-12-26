@@ -286,7 +286,7 @@ def stability_figure(section: dict[str, Any], style: dict[str, Any]):
     s = section["summary"]
     fig = Figure(figsize=(style["figsize"][0] * 0.9, style["figsize"][1] * 0.6), dpi=style["dpi"])
     axes = fig.subplots(1, len(s["networks"]), sharey=True, squeeze=False)[0]
-    colors = style["colors"]
+    colors = style["series_colors"]
     for ax, net in zip(axes, s["networks"]):
         ks = s["k"]
         rows = [s["by_k"][net][str(k)] for k in ks]

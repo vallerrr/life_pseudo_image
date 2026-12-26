@@ -1328,11 +1328,11 @@ def kernel_auc_figure(condition_report: dict[str, Any], style: dict[str, Any], r
     fig = Figure(figsize=(style["figsize"][0], style["figsize"][1] * 0.5), dpi=style["dpi"])
     ax = fig.subplots()
     means = [condition_report["metrics_mean"][a]["auc"] for a in arms]
-    ax.bar(range(len(arms)), means, color=style["colors"][0], alpha=0.35, width=0.6)
+    ax.bar(range(len(arms)), means, color=style["series_colors"][0], alpha=0.35, width=0.6)
     for i, arm in enumerate(arms):
-        ax.scatter([i] * len(folds), [f["metrics"][arm]["auc"] for f in folds], s=14, color=style["colors"][0], zorder=3)
+        ax.scatter([i] * len(folds), [f["metrics"][arm]["auc"] for f in folds], s=14, color=style["series_colors"][0], zorder=3)
     for k, (name, value) in enumerate((references or {}).items()):
-        ax.axhline(value, color=style["colors"][3 - k % 2], linewidth=1, linestyle="--", label=f"{name} {value:.3f}")
+        ax.axhline(value, color=style["series_colors"][3 - k % 2], linewidth=1, linestyle="--", label=f"{name} {value:.3f}")
     if references:
         ax.legend(fontsize=style["legend_fs"], loc="lower right")
     ax.set_xticks(range(len(arms)))

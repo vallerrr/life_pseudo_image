@@ -585,7 +585,7 @@ def comparisons_figure(section: dict[str, Any], style: dict[str, Any]):
     heights = [max(2, len(found)) for found in gaps.values()]
     fig = Figure(figsize=(style["figsize"][0], 0.32 * sum(heights) + 1.6), dpi=style["dpi"])
     axes = fig.subplots(len(gaps), 1, gridspec_kw={"height_ratios": heights}, squeeze=False)[:, 0]
-    colors = style["colors"]
+    colors = style["series_colors"]
     for ax, (part, found) in zip(axes, gaps.items()):
         labels = list(found)
         g = [found[k]["auc"] for k in labels]
