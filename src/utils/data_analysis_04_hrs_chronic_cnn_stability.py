@@ -159,9 +159,11 @@ def deletion(model, image: torch.Tensor, static: torch.Tensor, y: np.ndarray, at
 
 # --- one fold -------------------------------------------------------------------------------------
 def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-                   min_cell: int, seed: int | None = None) -> dict[str, Any]:
+                   min_cell: int, seed: int | None = None,
+                   hyper_override: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Every map this fold contributes, and the fold's faithfulness curves. ``seed``: a D61 cell's seed
-    (shared_design); by default the fold's own, as every run before D61."""
+    (shared_design); by default the fold's own, as every run before D61. ``hyper_override`` (D61, ``--base-run``):
+    a network's hyperparameters as the statics part chose them, so its search is not run again."""
     spec = config["stability"]
     if seed is None:
         seed = seed_for(data.condition, data.status_bin, f"stability{fold}")
@@ -178,7 +180,10 @@ def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.
     for network in spec["networks"]:
         start = time.perf_counter()
         net_seed = network_seed(seed, network, "stability")
-        hyper, _ = tune(data, train, network, config, net_seed)
+        if hyper_override and network in hyper_override:
+            hyper = hyper_override[network]
+        else:
+            hyper, _ = tune(data, train, network, config, net_seed)
         out["hyperparameters"][network] = hyper
 
         def maps_of(model, scaler, source: ChronicDataset) -> dict[str, np.ndarray]:

@@ -57,12 +57,15 @@ def rarer_class_households(y: np.ndarray, household: np.ndarray) -> int:
 
 
 def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray,
-                        config: dict[str, Any], seed: int, progress=None) -> list[dict[str, Any]]:
+                        config: dict[str, Any], seed: int, progress=None,
+                        base: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """One outer fold: every share x repeat, every model; one record per (share, repeat).
 
     A share whose subsample has fewer households of the rarer class than the inner folds need (at least 2) cannot
     be tuned: it is skipped, its record marked ``skipped`` with every metric NaN, so a fit over shares (D61's power
-    law) uses the finite ones only. ``progress(stage, seconds)``, if given, hears each share's end."""
+    law) uses the finite ones only. ``progress(stage, seconds)``, if given, hears each share's end. ``base`` (D61,
+    ``--base-run``): ``{"p", "member_p", "hyper"}`` of the statics fits on the whole fold, reused at the 100% share
+    (the same rows and seeds) and scored here as a fresh fit would be."""
     spec = config["learning_curve"]
     shares = sorted(spec["shares"])
     y_test = data.y[test]
@@ -88,6 +91,20 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
                 records.append(record)
                 if progress:
                     progress(f"share {share} repeat {repeat} skipped", record["seconds"])
+                continue
+            whole = share >= 1 and base is not None and np.array_equal(rows, np.sort(train))
+            if whole and all(m in base["p"] for m in models) and all(n in base["hyper"] for n in config["networks"]):
+                for name in spec["benchmarks"]:
+                    record["metrics"][name] = classification_metrics(y_test, base["p"][name])
+                for network in config["networks"]:
+                    record["metrics"][network] = classification_metrics(y_test, base["p"][network])
+                    record["members"][network] = member_metrics(y_test, base["member_p"][network])["metrics_mean"]
+                    record["hyperparameters"][network] = base["hyper"][network]
+                record["reused"] = True
+                record["seconds"] = time.perf_counter() - start
+                records.append(record)
+                if progress:
+                    progress(f"share {share} repeat {repeat} (reused)", record["seconds"])
                 continue
             if spec["benchmarks"]:
                 inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed + 7)

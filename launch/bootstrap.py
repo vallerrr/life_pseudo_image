@@ -87,6 +87,8 @@ def launch(args, spec):
             raise ValueError("--frozen-hash is not the config hash of a finalized development run of this cohort and "
                              "profile; the lockbox opens, and the secondary analyses start (D61), only from a recipe "
                              "written down from development results")
+    if rerun.get("base_run"):
+        check_base_run(rerun)
     if spec["bootstrap"]["wheelhouse"]:
         common.download_wheels(spec["bootstrap"]["wheelhouse"])
     spec.update(source={**source, "requirements_sha256": common.sha256(common.REQUIREMENTS)})
@@ -98,6 +100,20 @@ def launch(args, spec):
     receipt = request.with_name(request.stem + ".submission.json")
     common.atomic_json(receipt, {"bootstrap_job": job, "request": str(request)})
     print(f"Run directory: {output}\nBootstrap job: {job}\nReceipt: {receipt}")
+
+
+def check_base_run(rerun):
+    """D61 ``--base-run``, on the login node before anything is submitted: a finalized statics run of this cohort
+    from the same frozen development recipe. ``06_rerun.py prepare`` checks the rest (data file, folds, repeats,
+    tasks) and each cell its own base cell."""
+    base = Path(rerun["base_run"])
+    if not (base / "finalized.json").exists():
+        raise ValueError(f"--base-run {base} is not a finalized run (no finalized.json)")
+    plan = json.loads((base / "plan.json").read_text())
+    found = (plan.get("cohort"), plan.get("stage"), plan.get("part"), plan.get("frozen_recipe_hash"))
+    if found != (rerun["cohort"], "secondary", "statics", rerun["frozen_hash"]):
+        raise ValueError("--base-run must be a secondary statics run of this cohort from the same --frozen-hash; "
+                         f"it is cohort {found[0]}, stage {found[1]}, part {found[2]}, recipe {str(found[3])[:12]}")
 
 
 def bootstrap(request):

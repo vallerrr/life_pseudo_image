@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 import time
 import warnings
 from typing import Any, Callable
@@ -36,12 +37,16 @@ import numpy as np
 import torch
 
 from utils.data_analysis_04_hrs_chronic_cnn import (
+    Ensemble,
+    Scaler,
     _static_raw,
+    build_network,
     classification_metrics,
     eg_observed_reference,
     fit_ensemble,
     household_folds,
     network_seed,
+    resolved_architecture,
     tensors,
     tune,
 )
@@ -50,6 +55,7 @@ from utils.data_analysis_04_hrs_chronic_cnn_comparisons import _networks, kept_r
 from utils.data_analysis_04_hrs_chronic_cnn_stability import _spearman, compare_maps
 from utils.shared_evaluation import map_similarity
 from utils.shared_hrs_chronic import ChronicDataset
+from utils.shared_model_input import Standardiser
 from utils.shared_rerun import corrected_t
 
 # statics first: its timings (one fit, the D59 controls on repeat 0, the shuffles) size the costlier parts' repeats.
@@ -147,6 +153,54 @@ def join_arrays(node: Any, arrays: Any) -> Any:
     return node
 
 
+# --- base fits: statics' ensembles, reused by the later parts (--base-run) ----------------------------
+def _tensor(a: Any) -> Any:
+    return None if a is None else torch.from_numpy(np.ascontiguousarray(a))
+
+
+def _array(t: Any) -> Any:
+    return None if t is None else t.numpy()
+
+
+def ensemble_state(model: Ensemble, network: str, hyper: dict[str, Any], config: dict[str, Any],
+                   data: ChronicDataset) -> dict[str, Any]:
+    """Everything needed to rebuild ``model`` exactly, as plain values and tensors only (no pickled classes): the
+    architecture as built (with its bin times), the hyperparameters, the input sizes, each member's weights and the
+    shared scaler's fields."""
+    image = model.scaler.image
+    return {"format": 1, "network": network, "architecture": resolved_architecture(config, network, data),
+            "hyper": hyper, "n_channels": int(data.X.shape[1]), "n_bins": int(data.X.shape[2]),
+            "n_static": int(len(data.static_names) + int(np.sum(model.scaler.flagged))), "epochs": list(model.epochs),
+            "states": [{k: v.detach().cpu().clone() for k, v in m.state_dict().items()} for m in model.members],
+            "scaler": {"image": {f.name: (getattr(image, f.name) if isinstance(getattr(image, f.name), str)
+                                          else _tensor(getattr(image, f.name))) for f in dataclasses.fields(image)},
+                       "static_mean": _tensor(model.scaler.static_mean), "static_sd": _tensor(model.scaler.static_sd),
+                       "flagged": _tensor(model.scaler.flagged)}}
+
+
+def save_ensemble(handle, model: Ensemble, network: str, hyper: dict[str, Any], config: dict[str, Any],
+                  data: ChronicDataset) -> None:
+    """Write :func:`ensemble_state` to an open binary ``handle`` (the runner's atomic write)."""
+    torch.save(ensemble_state(model, network, hyper, config, data), handle)
+
+
+def load_ensemble(path, device: str | torch.device = "cpu") -> tuple[Ensemble, dict[str, Any]]:
+    """The ensemble :func:`save_ensemble` wrote, rebuilt (``build_network`` + the members' weights, in eval mode) on
+    ``device``; and the saved metadata. Loaded with ``weights_only``: nothing but values and tensors is read."""
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    sc = state["scaler"]
+    image = Standardiser(**{k: (v if isinstance(v, str) or v is None else _array(v)) for k, v in sc["image"].items()})
+    scaler = Scaler(image, _array(sc["static_mean"]), _array(sc["static_sd"]), _array(sc["flagged"]))
+    members = []
+    for weights in state["states"]:
+        m = build_network(state["network"], state["architecture"], state["n_channels"], state["n_bins"], state["hyper"],
+                          state["n_static"])
+        m.load_state_dict(weights)
+        members.append(m.to(device).eval())
+    meta = {k: v for k, v in state.items() if k not in ("states", "scaler")}
+    return Ensemble(members, scaler, list(state["epochs"])), meta
+
+
 # --- shared pieces --------------------------------------------------------------------------------
 def _logit(p: np.ndarray) -> np.ndarray:
     p = np.clip(p, 1e-6, 1 - 1e-6)
@@ -236,12 +290,22 @@ def _silent(stage: str, seconds: float) -> None:
 
 
 def run_arms(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any], seed: int,
-             part: str, progress: Progress = _silent) -> dict[str, Any]:
-    """Every arm: the comparators and the primary network retuned and refitted on ``train``, scored on ``test``."""
+             part: str, progress: Progress = _silent, base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Every arm: the comparators and the primary network retuned and refitted on ``train``, scored on ``test``.
+    With ``base`` (``--base-run``) the original arm is the statics part's fits of this cell, not fitted again: the
+    same data, rows, seeds and metrics."""
     y_test, flag = data.y[test], float(data.y[train].mean())
     inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
     out: dict[str, Any] = {"metrics": {}, "hyperparameters": {}, "seconds": {}}
+    net = primary(config)
     for arm, source in arms_of(data, config, part, seed).items():
+        if arm == "original" and base is not None:
+            for m in [*comparators(config), net]:
+                out["metrics"][f"original/{m}"] = copy.deepcopy(base["metrics"][m])
+            out["hyperparameters"]["original"] = copy.deepcopy(base["hyper"])
+            out["seconds"]["original"] = 0.0
+            progress("arm original (reused)", 0.0)
+            continue
         start = time.perf_counter()
         p, _, _ = fit_benchmarks(source, train, test, config, seed, inner, only=tuple(comparators(config)))
         p_net, out["hyperparameters"][arm] = _networks(source, train, test, config, seed)
@@ -530,11 +594,17 @@ def control_check(reference: tuple[np.ndarray, np.ndarray], control: tuple[np.nd
 
 
 def run_statics(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-                seed: int, run_controls: bool = False, progress: Progress = _silent) -> dict[str, Any]:
+                seed: int, run_controls: bool = False, progress: Progress = _silent,
+                models_out: dict[str, Any] | None = None) -> dict[str, Any]:
     """The primary network and the comparators fitted once; then the sex flip, permutation importance and
     attributions over cells and statics (EG for the network, TreeSHAP for LightGBM, exact for the elastic net),
     each model's observed-cell maps, and the network's rank agreement with each comparator. ``run_controls``
-    (every fold of repeat 0): D59's parameter- and label-randomised controls, EG over cells and statics jointly."""
+    (every fold of repeat 0): D59's parameter- and label-randomised controls, EG over cells and statics jointly.
+
+    The cell's base fits are returned for the later parts (``--base-run``): ``base_p`` (each model's test-fold
+    P(case)) and ``base_member_p`` (the network members'). They are per person, so they stay in the cell's arrays in
+    the blind run directory; :func:`summarise_statics` never reads them. ``models_out``, if given, receives the
+    fitted network ensemble (the runner saves it beside the cell)."""
     spec = part_spec(config, "statics")
     net = primary(config)
     clock = [time.perf_counter()]
@@ -555,9 +625,14 @@ def run_statics(data: ChronicDataset, train: np.ndarray, test: np.ndarray, confi
     predictors: dict[str, Callable[[ChronicDataset, np.ndarray], np.ndarray]] = {
         name: (lambda ds, rows, f=fitted[name]: predict_benchmark(f, ds, rows)) for name in comparators(config)}
     predictors[net] = lambda ds, rows: model.predict(*tensors(ds, rows, model.scaler)[:2])
-    p = {m: f(data, test) for m, f in predictors.items()}
+    p = {m: f(data, test) for m, f in predictors.items() if m != net}
+    member_p = model.member_predictions(*tensors(data, test, model.scaler)[:2])
+    p[net] = member_p.mean(axis=0)
+    if models_out is not None:
+        models_out[net] = model
     out: dict[str, Any] = {"metrics": {m: classification_metrics(y_test, q, flag_share=flag) for m, q in p.items()},
-                           "hyperparameters": {net: hyper}, "flip": {}, "permutation": {}, "attribution": {}}
+                           "hyperparameters": {net: hyper}, "flip": {}, "permutation": {}, "attribution": {},
+                           "base_p": p, "base_member_p": {net: member_p}}
 
     # The sex flip: everyone's risk with female set to 1, minus with it set to 0, on the log-odds scale.
     female = data.static_names.index(spec["female"])
@@ -770,31 +845,52 @@ def summarise_controls(controlled: list[tuple[dict, Any]]) -> dict[str, Any]:
 
 # --- dispatch -------------------------------------------------------------------------------------
 def run_part(part: str, data: ChronicDataset, train: np.ndarray, test: np.ndarray, fold: int, config: dict[str, Any],
-             seed: int, min_cell: int, repeat: int | None = None, progress: Progress = _silent) -> dict[str, Any]:
+             seed: int, min_cell: int, repeat: int | None = None, progress: Progress = _silent,
+             base: dict[str, Any] | None = None, models_out: dict[str, Any] | None = None) -> dict[str, Any]:
     """One cell of ``part``: a nested dict, arrays allowed (they stay in the run directory). ``repeat``: the cell's
-    repeat; repeat 0 runs D59's controls in ``statics``."""
+    repeat; repeat 0 runs D59's controls in ``statics``. ``base`` (``--base-run``; never for statics): the same
+    cell's statics fits, ``{"metrics", "p", "member_p", "hyper", "rnn_path"}``, reused wherever this part would fit
+    the same model on the same rows with the same seeds. ``models_out`` (statics): receives the fitted network."""
+    if base is not None and part == "statics":
+        raise ValueError("statics makes the base fits; it does not reuse them")
     if part in ("time_order", "shared_rows"):
-        return run_arms(data, train, test, config, seed, part, progress)
+        return run_arms(data, train, test, config, seed, part, progress, base=base)
     if part == "disagreement":
         from utils.data_analysis_04_hrs_chronic_cnn_subgroups import fold_predictions
-        found = fold_predictions(data, train, test, config, seed)
+        found = fold_predictions(data, train, test, config, seed, base=_with_models(base, config, progress))
         return {"p": found["p"], "eg": found["eg"], "hyperparameters": found["hyperparameters"]}
     if part == "life_course":
         from utils.data_analysis_04_hrs_chronic_cnn_patterns import patterns_fold
-        return patterns_fold(data, train, test, config, seed)
+        return patterns_fold(data, train, test, config, seed, base=base, progress=progress)
     if part == "learning_curve":
         from utils.data_analysis_04_hrs_chronic_cnn_learning_curve import learning_curve_fold
-        return {"points": learning_curve_fold(data, fold, train, test, config, seed, progress=progress)}
+        return {"points": learning_curve_fold(data, fold, train, test, config, seed, progress=progress, base=base)}
     if part == "stability":
         from utils.data_analysis_04_hrs_chronic_cnn_stability import stability_fold
-        return stability_fold(data, fold, train, test, config, min_cell, seed=seed)
+        return stability_fold(data, fold, train, test, config, min_cell, seed=seed,
+                              hyper_override=None if base is None else base["hyper"])
     if part == "pathways":
         from utils.data_analysis_04_hrs_chronic_cnn_pathways import fold_maps
-        found = fold_maps(data, train, test, config, seed)
+        found = fold_maps(data, train, test, config, seed, base=_with_models(base, config, progress))
         return {k: v for k, v in found.items() if k != "baseline_rows"}
     if part == "statics":
-        return run_statics(data, train, test, config, seed, run_controls=repeat == 0, progress=progress)
+        return run_statics(data, train, test, config, seed, run_controls=repeat == 0, progress=progress,
+                           models_out=models_out)
     raise ValueError(f"part must be one of {PARTS}, got {part!r}")
+
+
+def _with_models(base: dict[str, Any] | None, config: dict[str, Any], progress: Progress) -> dict[str, Any] | None:
+    """``base`` with the statics ensemble loaded (``models``), for the parts that draw EG maps from it."""
+    if base is None:
+        return None
+    from utils.data_analysis_02_pseudo_image_cnn_model import resolve_device
+
+    start = time.perf_counter()
+    model, meta = load_ensemble(base["rnn_path"], resolve_device(config["device"]))
+    if json.loads(json.dumps(meta["hyper"])) != base["hyper"][meta["network"]]:
+        raise ValueError(f"{base['rnn_path']} holds other hyperparameters than its cell's record")
+    progress("base ensemble loaded", time.perf_counter() - start)
+    return {**base, "models": {meta["network"]: model}}
 
 
 def _folds_and_found(group: list[tuple[dict, Any]], tests: dict[tuple[int, int], np.ndarray], n: int):

@@ -337,6 +337,18 @@ stays in the main run only. Other benchmarks are shown where a part already fits
 (`secondary.parts.<part>.repeats`; time order is on hold until then; likely 3 or 5 for time order, shared rows, the
 learning curve and stability).
 
+**Base fits reused (`--base-run`).** Statics keeps each cell's fits (the GRU ensemble and every model's test-fold
+predictions) in its blind run directory, and a later part prepared with `--base-run` reuses them instead of tuning
+and refitting the same models on the same rows with the same seeds:
+* time order and shared rows: the original arm;
+* disagreement and pathways: predictions and EG maps;
+* life course: the three models' predictions;
+* learning curve: the 100% share;
+* stability: the GRU's hyperparameters.
+
+On the fixture the results are bit-identical with and without it, except stability, which otherwise searches with
+its own seed. Every part still runs alone.
+
 | part | question | outcomes | design |
 |---|---|---|---|
 | 1. time order (D38, D47) | Does order or recency matter, and more for the GRU than for LightGBM? | all 17 | arms `history` (earlier waves shuffled, latest kept), `person` (all shuffled), `latest` (latest observation only); GRU retuned per arm, comparators refitted; headline: fold-paired GRU − LightGBM cells loss difference under the same arm |

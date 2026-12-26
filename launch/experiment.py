@@ -86,6 +86,8 @@ def parser():
     p.add_argument("--tasks", nargs="+", help="A subset of the profile's tasks / conditions")
     p.add_argument("--frozen-hash", help="Lockbox and secondary: the finalized development run's config hash")
     p.add_argument("--part", choices=PARTS, help="Secondary (D61): the part to run")
+    p.add_argument("--base-run", help="Secondary parts after statics (D61): the finalized statics run directory "
+                                      "whose base fits this part reuses")
     p.add_argument("--max-cells", type=positive, help="A timing run: compute this many cells and do not finalize")
     p.add_argument("--rand-file", help="HRS: the RAND file, if not the data folder's default")
     p.add_argument("--data-root", help="BCS70: the folder of UKDA downloads, if not the data folder's default")
@@ -142,6 +144,8 @@ def launch_spec(args):
     if not args.account or not args.account.strip():
         raise ValueError("Slurm requires an explicit --account (also when resuming); no default account is used")
     if args.resume:
+        if args.base_run:
+            raise ValueError("--resume reuses the run's own plan, --base-run included; --base-run starts a new run")
         if any((args.cohort, args.tasks, args.frozen_hash, args.part, args.max_cells, args.nodes, args.partition, args.time_limit,
                 args.memory, args.plan_memory, args.plan_time, args.constraint, args.rand_file, args.data_root)):
             raise ValueError("--resume reuses the run's frozen design and resources; give only --profile and --account")
@@ -165,6 +169,8 @@ def launch_spec(args):
         raise ValueError("--frozen-hash belongs to the lockbox stage (and the secondary stage, D61)")
     if args.part and args.stage != "secondary":
         raise ValueError("--part belongs to the secondary stage")
+    if args.base_run and (args.stage != "secondary" or args.part in (None, "statics")):
+        raise ValueError("--base-run belongs to a secondary part after statics: statics makes the base fits (D61)")
     for name in ("analysis_profile",):
         if not re.fullmatch(r"[A-Za-z0-9_]+", getattr(args, name)):
             raise ValueError(f"--{name.replace('_', '-')} may contain only letters, digits and _")
@@ -196,6 +202,7 @@ def launch_spec(args):
     output = base / f"{args.cohort}_{args.analysis_profile}_{stage}-{uuid.uuid4().hex[:12]}"
     rerun = dict(cohort=args.cohort, stage=args.stage, profile=args.analysis_profile, tasks=args.tasks,
                  frozen_hash=args.frozen_hash, part=args.part, max_cells=args.max_cells,
+                 base_run=str(Path(args.base_run).resolve()) if args.base_run else None,
                  rand_file=str(Path(args.rand_file).resolve()) if args.rand_file else None,
                  data_root=str(Path(args.data_root).resolve()) if args.data_root else None)
     spec = dict(format_version=1, profile=args.profile, rerun=rerun, output=str(output), cluster=cluster,
@@ -303,6 +310,8 @@ def rerun_arguments(spec, action):
         if rerun.get("part"):
             runs = development_runs(Path(spec["output"]).parent, rerun["cohort"], rerun["profile"])
             args += ["--part", rerun["part"], "--frozen-config", runs[rerun["frozen_hash"]] / "config.json"]
+        if rerun.get("base_run"):
+            args += ["--base-run", rerun["base_run"]]
         if rerun["rand_file"]:
             args += ["--rand-file", rerun["rand_file"]]
         if rerun["data_root"]:

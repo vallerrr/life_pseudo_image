@@ -47,12 +47,21 @@ from utils.shared_hrs_chronic import ChronicDataset
 
 # --- per fold: out-of-fold predictions and maps (stay local) ------------------------------------
 def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-                     seed: int, benchmarks: list[str] | None = None) -> dict[str, Any]:
+                     seed: int, benchmarks: list[str] | None = None, base: dict[str, Any] | None = None) -> dict[str, Any]:
     """Every model's P(case) on ``test`` and each network's signed EG map of every test person; each network is
-    the run's ensemble (D56), its map the mean of its members'."""
+    the run's ensemble (D56), its map the mean of its members'.
+
+    ``base`` (D61, ``--base-run``): the same cell's fits from the statics part, as ``{"p": model -> P(case),
+    "hyper": network -> hyperparameters, "models": network -> Ensemble}``. A benchmark or network found there is
+    neither tuned nor refitted; its EG map is drawn from the loaded ensemble with the same baselines and seed."""
     benchmarks = config["subgroups"]["benchmarks"] if benchmarks is None else benchmarks
-    inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
-    p, _, _ = fit_benchmarks(data, train, test, config, seed, inner, only=tuple(benchmarks))
+    base_p = (base or {}).get("p", {})
+    missing = [b for b in benchmarks if b not in base_p]
+    p: dict[str, np.ndarray] = {}
+    if missing:
+        inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
+        p, _, _ = fit_benchmarks(data, train, test, config, seed, inner, only=tuple(missing))
+    p.update({b: base_p[b] for b in benchmarks if b in base_p})
     att = config["attribution"]
     rng = np.random.default_rng(seed + 2)
     rng.choice(len(test), size=min(att["n_explain"], len(test)), replace=False)  # as run_fold, so the baselines match
@@ -60,8 +69,11 @@ def fold_predictions(data: ChronicDataset, train: np.ndarray, test: np.ndarray, 
     eg, hyper = {}, {}
     for network in config["networks"]:
         net_seed = network_seed(seed, network)  # as run_fold: the same fits as the run
-        hyper[network], _ = tune(data, train, network, config, net_seed)
-        model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
+        if network in (base or {}).get("models", {}):
+            hyper[network], model = base["hyper"][network], base["models"][network]
+        else:
+            hyper[network], _ = tune(data, train, network, config, net_seed)
+            model = fit_ensemble(data, train, network, hyper[network], config, net_seed + 1)
         image, static_t, _ = tensors(data, test, model.scaler)
         p[network] = model.predict(image, static_t)
         baselines = tensors(data, train, model.scaler)[0][baseline_rows]

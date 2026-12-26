@@ -55,14 +55,32 @@ bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage loc
 
 The launcher refuses any hash that is not the hash of a finalized development run of that cohort and profile. The compute job checks the hash again against the config it actually loads. Afterwards, `python src/data_analysis/06_rerun.py verdict --report <hrs lockbox report> <bcs70 lockbox report>` gives D60's win / tie / inconclusive over all tasks.
 
-**5. The secondary analyses (D61)**, after both lockboxes, one part at a time, with the cohort's development hash:
+**5. The secondary analyses (D61)**, after both lockboxes, one part at a time, with the cohort's development hash. `statics` comes first:
 
 ```bash
-bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage secondary --part time_order \
+bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage secondary --part statics \
   --frozen-hash HASH --nodes 1 --time 3-00:00:00
 ```
 
-Parts: `time_order`, `shared_rows` (HRS only), `disagreement`, `life_course`, `learning_curve`, `stability`, `pathways`, `statics`. Every person of a task enters 5 folds × 10 repeats (no lockbox). The launcher takes the frozen recipe from the finalized development run with that hash: its `config.json`, keeping only the image GRU. Each part's own settings come from the current config's `secondary` block. A timing run (`--max-cells`) works as for development. Afterwards:
+Statics saves each cell's base fits in its run directory: the GRU ensemble (`cells/<task>/secondary_r<repeat>_f<fold>_rnn.pt`), and every model's test-fold predictions in the cell's arrays. Once statics is finalized, each later part can reuse those fits with `--base-run`. It then does not tune or refit the GRU, LightGBM cells or the elastic net where it would fit them on the same rows with the same seeds:
+
+```bash
+bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage secondary --part time_order \
+  --frozen-hash HASH --base-run <statics run directory> --nodes 1 --time 3-00:00:00
+```
+
+What each part reuses:
+- time order and shared rows: the original arm;
+- disagreement and pathways: the predictions and the GRU's EG maps, drawn from the saved ensemble;
+- life course: the three models' predictions;
+- the learning curve: its 100% share;
+- stability: the GRU's hyperparameters.
+
+On the fixture, every part except stability gives bit-identical results with and without `--base-run`. Stability then fits at statics' hyperparameters rather than its own search, so its results can differ.
+
+`--base-run` is optional; every part also runs alone. The launcher refuses `--base-run` with `--part statics`, with `--resume`, and for a statics run that is not finalized or came from another cohort or recipe. `prepare` also checks the data file, the folds and that the statics run has every repeat and task the part needs. Each cell checks its base cell's config hash, seed, thread count and test rows.
+
+Parts: `statics`, `time_order`, `shared_rows`, `disagreement`, `life_course`, `learning_curve`, `stability`, `pathways`. Every person of a task enters 5 folds × 10 repeats (no lockbox), or fewer where a part sets `repeats`. The launcher takes the frozen recipe from the finalized development run with that hash: its `config.json`, keeping only the image GRU. Each part's own settings come from the current config's `secondary` block. A timing run (`--max-cells`) works as for development. Afterwards:
 - `python src/data_analysis/06_rerun.py figures --report <secondary reports>` draws the figures;
 - `python src/data_analysis/06_rerun.py cohorts --report <both cohorts' time_order, shared_rows, learning_curve and statics reports>` tabulates the same outcome in both cohorts.
 

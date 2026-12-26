@@ -66,7 +66,8 @@ import torch  # noqa: E402
 from utils.data_analysis_04_hrs_chronic_cnn import MapTotals, members_mean, run_fold  # noqa: E402
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
 from utils.data_analysis_06_secondary import (PARTS, join_arrays, part_repeats, part_tasks,  # noqa: E402
-                                              run_part, secondary_config, split_arrays, summarise_part)
+                                              primary, run_part, save_ensemble, secondary_config, split_arrays,
+                                              summarise_part)
 from utils.shared_design import (DEVELOPMENT, LOCKBOX, SECONDARY, Cell, Design, config_hash,  # noqa: E402
                                  design_section, development_cells, lockbox_cells, lockbox_hash, lockbox_split,
                                  require_frozen, secondary_cells, task_key)
@@ -209,12 +210,48 @@ def prepare(args, config: dict[str, Any]) -> None:
         _prepare(args, config, frozen, report)
 
 
+def base_run_fields(args, config: dict[str, Any], design: Design, repeats: list[int] | None) -> dict[str, Any]:
+    """D61 ``--base-run``: the statics run whose base fits this part reuses, checked against this run: the same
+    cohort, frozen recipe, data file, folds (tag, outer folds, lockbox share), every repeat and task asked for here.
+    Returns the plan's ``base_run`` and ``base_config_hash`` (empty without ``--base-run``)."""
+    if getattr(args, "base_run", None) is None:
+        return {}
+    from utils.shared_secure_report import data_file_stamp
+
+    base = args.base_run
+    if not (base / "plan.json").exists() or not (base / "config.json").exists():
+        raise SystemExit(f"--base-run {base} is not a prepared run directory (no plan.json / config.json)")
+    base_plan, _ = load_plan(base)
+    found = {"cohort": base_plan.get("cohort"), "stage": base_plan.get("stage"), "part": base_plan.get("part")}
+    if found != {"cohort": args.cohort, "stage": SECONDARY, "part": "statics"}:
+        raise SystemExit(f"--base-run must be a {args.cohort} secondary statics run, not {found}")
+    if base_plan.get("frozen_recipe_hash") != config.get("secondary_frozen_hash"):
+        raise SystemExit("--base-run was prepared from another frozen development recipe "
+                         f"({str(base_plan.get('frozen_recipe_hash'))[:12]}, not {config['secondary_frozen_hash'][:12]})")
+    if base_plan.get("data_file") != data_file_stamp(_data_file(args.cohort, args)):
+        raise SystemExit("--base-run was prepared from another data file")
+    theirs = base_plan["design"]
+    for key in ("tag", "outer_folds", "lockbox_share"):
+        if theirs.get(key) != getattr(design, key):
+            raise SystemExit(f"--base-run has design {key} {theirs.get(key)!r}, not {getattr(design, key)!r}")
+    wanted = list(range(design.repeats)) if repeats is None else list(repeats)
+    have = {c["repeat"] for c in base_plan["cells"]}
+    if not set(wanted) <= have:
+        raise SystemExit(f"--base-run has repeats {sorted(have)}; this part needs {wanted}")
+    key = "conditions" if args.cohort == "hrs" else "tasks"
+    absent = [t for t in config[key] if t not in base_plan["tasks"]]
+    if absent:
+        raise SystemExit(f"--base-run has no task {absent}")
+    return {"base_run": str(base), "base_config_hash": base_plan["config_hash"]}
+
+
 def _prepare(args, config: dict[str, Any], frozen: str, report: SecureReport) -> None:
     run_dir = args.run_dir
     design = Design.from_config(config)
+    repeats = part_repeats(config, args.part, design.repeats) if args.stage == SECONDARY else None
+    base_fields = base_run_fields(args, config, design, repeats)  # before any data is read
     datasets = build_datasets(args.cohort, config, args)
     script = cohort_script(args.cohort)
-    repeats = part_repeats(config, args.part, design.repeats) if args.stage == SECONDARY else None
     cells = []
     for name, data in datasets.items():
         _atomic_write(run_dir / "datasets" / f"{name}.pkl", lambda h, d=data: pickle.dump(d, h, protocol=5))
@@ -232,7 +269,7 @@ def _prepare(args, config: dict[str, Any], frozen: str, report: SecureReport) ->
     _write_json(run_dir / "config.json", config)
     _write_json(run_dir / "plan.json", {
         "cohort": args.cohort, "profile": config["profile"], "stage": args.stage, "config_hash": frozen,
-        "part": config.get("secondary_part"), "frozen_recipe_hash": config.get("secondary_frozen_hash"),
+        "part": config.get("secondary_part"), "frozen_recipe_hash": config.get("secondary_frozen_hash"), **base_fields,
         "design": design.__dict__, "tasks": list(datasets), "cells": cells, "git_hash": git_hash(),
         "data_file": data_file_stamp(_data_file(args.cohort, args)), "prepared": datetime.now().isoformat(timespec="seconds"),
     })
@@ -284,6 +321,39 @@ def maps_on(entry: dict[str, Any], config: dict[str, Any]) -> bool:
     return entry["stage"] == LOCKBOX or entry["repeat"] < config["attribution"].get("development_repeats", float("inf"))
 
 
+def base_model_path(run_dir: Path, entry: dict[str, Any], network: str) -> Path:
+    """A statics cell's saved ensemble: ``cells/<task>/secondary_r<repeat>_f<fold>_<network>.pt``."""
+    record, _ = cell_paths(run_dir, entry)
+    return record.with_name(f"{record.stem}_{network}.pt")
+
+
+def load_base_cell(plan: dict[str, Any], entry: dict[str, Any], cell: Cell, config: dict[str, Any]) -> dict[str, Any]:
+    """The statics cell this cell reuses (``--base-run``), after checking it is this cell: the base plan's config,
+    the seed, the thread count and the test rows all agree."""
+    base_run = Path(plan["base_run"])
+    key = {"task": entry["task"], "stage": SECONDARY, "repeat": entry["repeat"], "fold": entry["fold"]}
+    record_path, arrays_path = cell_paths(base_run, key)
+    if not record_path.exists():
+        raise SystemExit(f"--base-run has no finished cell {key}")
+    record = json.loads(record_path.read_text())
+    checks = {"config hash": (record["config_hash"], plan["base_config_hash"]), "seed": (record["seed"], cell.seed),
+              "threads": (record["threads"], n_threads(config))}
+    for name, (theirs, ours) in checks.items():
+        if theirs != ours:
+            raise SystemExit(f"base cell {key}: {name} {theirs!r}, not {ours!r}")
+    with np.load(arrays_path) as arrays:
+        stored = {k: arrays[k] for k in arrays.files}
+    if not np.array_equal(stored["test"], cell.test):
+        raise SystemExit(f"base cell {key} tested other people")
+    result = join_arrays(record["result"], stored)
+    net = primary(config)
+    rnn_path = base_model_path(base_run, key, net)
+    if not rnn_path.exists():
+        raise SystemExit(f"base cell {key} has no saved {net} ensemble")
+    return {"metrics": result["metrics"], "p": result["base_p"], "member_p": result["base_member_p"],
+            "hyper": result["hyperparameters"], "rnn_path": rnn_path}
+
+
 def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], index: int, prefix: str = "") -> bool:
     """Compute cell ``index`` of the plan unless it is done; True if it was computed now. Each stage's end is
     printed as it happens (``prefix``, then the cell, the stage and its seconds), so a long cell shows progress."""
@@ -297,9 +367,15 @@ def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], in
     if entry["stage"] == SECONDARY:  # D61: one part's fits; the result's arrays stay in the run directory
         part = config["secondary_part"]
         print(f"{prefix}cell {index} {part} {entry['task']} repeat {cell.repeat} fold {cell.fold}: start", flush=True)
+        base = load_base_cell(plan, entry, cell, config) if plan.get("base_run") else None
+        models: dict[str, Any] = {}
         result = run_part(part, data, cell.train, cell.test, cell.fold, config, cell.seed, MIN_CELL, repeat=cell.repeat,
                           progress=lambda stage, seconds: print(f"{prefix}cell {index} {stage} {seconds:.0f} s",
-                                                                flush=True))
+                                                                flush=True),
+                          base=base, models_out=models if part == "statics" else None)
+        for net, model in models.items():  # statics: the base ensemble, before the record that marks the cell done
+            _atomic_write(base_model_path(run_dir, entry, net),
+                          lambda h, m=model, n=net: save_ensemble(h, m, n, result["hyperparameters"][n], config, data))
         arrays = {"test": cell.test.astype(np.int64)}
         tree = split_arrays(result, arrays)
         _atomic_write(arrays_path, lambda h: np.savez_compressed(h, **arrays))
@@ -539,6 +615,8 @@ def finalize_secondary(args, plan: dict[str, Any], frozen: dict[str, Any]) -> No
     report.add("meta/stage", SECONDARY)
     report.add("meta/part", part)
     report.add("meta/frozen_recipe_hash", plan.get("frozen_recipe_hash"))
+    report.add("meta/base_run", plan.get("base_run"))
+    report.add("meta/base_config_hash", plan.get("base_config_hash"))
     report.add("meta/note", "D61: full sample, exploratory; the lockbox verdict is the only confirmatory result")
     with guarded(report, debug=args.debug):
         missing = [i for i, e in enumerate(plan["cells"]) if not cell_paths(args.run_dir, e)[0].exists()]
@@ -775,6 +853,9 @@ def main() -> None:
     parser.add_argument("--part", choices=PARTS, help="secondary: the part (D61)")
     parser.add_argument("--frozen-hash", help="lockbox: the development run's config hash, written down beforehand")
     parser.add_argument("--frozen-config", type=Path, help="secondary: the development run's config.json (D61)")
+    parser.add_argument("--base-run", type=Path, default=None,
+                        help="prepare, secondary parts after statics: the statics run directory whose base fits "
+                             "(GRU, LightGBM cells, elastic net cells) this part reuses (D61)")
     parser.add_argument("--run-dir", type=Path, help="default: <data>/analysis/rerun/<cohort>_<profile>_<stage>")
     parser.add_argument("--tasks", nargs="*", help="prepare: a subset of the profile's tasks / conditions")
     parser.add_argument("--index", type=int, nargs="*", default=[], help="cell: plan indices to compute")
@@ -791,6 +872,11 @@ def main() -> None:
     if args.command in ("verdict", "cohorts", "figures"):
         {"verdict": verdict_command, "cohorts": cohorts_command, "figures": figures_command}[args.command](args)
         return
+    if args.base_run is not None:
+        if args.command != "prepare" or args.stage != SECONDARY or args.part in (None, "statics"):
+            raise SystemExit("--base-run belongs to `prepare --stage secondary` of a part after statics: statics makes "
+                             "the base fits the later parts reuse")
+        args.base_run = args.base_run.resolve()
     args.run_dir = (args.run_dir or default_run_dir(args.cohort, args.profile, args.stage, args.part)).resolve()
     config = cohort_script(args.cohort).load_config(args.profile) if args.command == "prepare" else {}
     if args.attempt is not None:

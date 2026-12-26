@@ -56,10 +56,11 @@ SEED_STRIDE = 10_000  # replicate seeds sit far from the run's own (net_seed + 1
 
 # --- per fold: maps from the run's fits and from refits with other seeds (stay local) ----------------
 def fold_maps(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-              seed: int) -> dict[str, Any]:
-    """The run's predictions and EG maps on ``test``, plus each network's cases' maps under other seeds."""
+              seed: int, base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The run's predictions and EG maps on ``test``, plus each network's cases' maps under other seeds.
+    ``base``: :func:`fold_predictions`'s reused fits (D61); the other seeds are always refitted."""
     spec = config["pathways"]
-    found = fold_predictions(data, train, test, config, seed, benchmarks=spec["benchmarks"])
+    found = fold_predictions(data, train, test, config, seed, benchmarks=spec["benchmarks"], base=base)
     att = config["attribution"]
     cases = test[data.y[test] == 1]
     found["eg_seeds"] = {}

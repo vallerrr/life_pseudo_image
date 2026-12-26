@@ -454,3 +454,198 @@ def test_a_secondary_part_runs_on_every_person_and_reports_aggregates(part, tmp_
         assert "Report written to" in said.stdout
     text = json.dumps(report)
     assert '"p/' not in text and "household" not in text  # no person-level array leaves the run directory
+
+
+# --- base fits reused from statics (--base-run) ---------------------------------------------------
+def test_a_saved_ensemble_loads_bit_identical(tmp_path):
+    import importlib.util
+
+    from utils.data_analysis_04_hrs_chronic_cnn import Ensemble, build_network, fit_scaler, image_scaling, tensors
+    from utils.data_analysis_06_secondary import load_ensemble, save_ensemble
+
+    spec = importlib.util.spec_from_file_location("hrs04", ROOT / "src" / "data_analysis" / "04_hrs_chronic_cnn.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    config = module.load_config("smoke")
+    d = _dataset(80, seed=7)
+    static = d.static.copy()
+    static[:5, 1] = np.nan  # a missing static: the scaler flags it
+    d = dataclasses.replace(d, static=static)
+    rows = np.arange(d.n)
+    scaler = fit_scaler(d, rows, image_scaling(config, "rnn"))
+    hyper = {"hidden": 8, "dropout": 0.1}
+    torch.manual_seed(0)
+    n_static = len(d.static_names) + int(scaler.flagged.sum())
+    members = [build_network("rnn", config["networks"]["rnn"]["architecture"], 3, 5, hyper, n_static).eval()
+               for _ in range(2)]
+    model = Ensemble(members, scaler, [3, 4])
+    path = tmp_path / "secondary_r00_f0_rnn.pt"
+    with open(path, "wb") as handle:
+        save_ensemble(handle, model, "rnn", hyper, config, d)
+    loaded, meta = load_ensemble(path)
+    assert meta["network"] == "rnn" and meta["hyper"] == hyper and loaded.epochs == [3, 4]
+    assert np.array_equal(loaded.scaler.flagged, scaler.flagged)
+    image, static_t, _ = tensors(d, rows, model.scaler)
+    image2, static2, _ = tensors(d, rows, loaded.scaler)
+    assert torch.equal(image, image2) and torch.equal(static_t, static2)
+    assert np.array_equal(model.predict(image, static_t), loaded.predict(image2, static2))
+    eg = model.expected_gradients(image[:6], static_t[:6], image[10:30], 8, 3, True, static_baselines=static_t[10:30])
+    eg2 = loaded.expected_gradients(image2[:6], static2[:6], image2[10:30], 8, 3, True, static_baselines=static2[10:30])
+    assert np.array_equal(eg[0], eg2[0]) and np.array_equal(eg[1], eg2[1])
+
+
+def _rerun_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("rerun06", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def statics_run(tmp_path_factory):
+    """One finalized statics run on the fixture: the base fits the other parts reuse."""
+    root = tmp_path_factory.mktemp("base")
+    run_dir = root / "statics"
+    _run("prepare", "--profile", "smoke", "--rand-file", FIXTURE, "--tasks", "death", "--stage", "secondary",
+         "--part", "statics", "--run-dir", run_dir, "--report-dir", root / "reports")
+    _run("cell", "--run-dir", run_dir, "--all")
+    _run("finalize", "--run-dir", run_dir, "--report-dir", root / "reports")
+    return run_dir
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, dict):
+        return set(a) == set(b) and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return isinstance(b, list) and len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    if isinstance(a, np.ndarray):
+        return np.array_equal(a, b, equal_nan=True)
+    if isinstance(a, float) and np.isnan(a):
+        return isinstance(b, float) and np.isnan(b)
+    return a == b
+
+
+def _without_timing(node):
+    if isinstance(node, dict):
+        return {k: _without_timing(v) for k, v in node.items() if k not in ("seconds", "reused")}
+    if isinstance(node, list):
+        return [_without_timing(v) for v in node]
+    return node
+
+
+def _cell_results(run_dir: Path) -> list:
+    from utils.data_analysis_06_secondary import join_arrays
+
+    out = []
+    for record_path in sorted((run_dir / "cells").rglob("*.json")):
+        record = json.loads(record_path.read_text())
+        with np.load(record_path.with_suffix(".npz")) as arrays:
+            out.append(_without_timing(join_arrays(record["result"], {k: arrays[k] for k in arrays.files})))
+    return out
+
+
+@pytest.mark.parametrize("part", ["time_order", "disagreement", "life_course", "learning_curve", "pathways",
+                                  "stability"])
+def test_a_part_reusing_the_statics_fits_matches_its_standalone_run(part, statics_run, tmp_path):
+    """--base-run: no reused model is tuned or refitted, and (stability aside) every result is bit-identical to the
+    part run alone; stability fits at statics' hyperparameters instead of its own search."""
+    from unittest import mock
+
+    rerun = _rerun_module()
+    common = ("--profile", "smoke", "--rand-file", FIXTURE, "--tasks", "death", "--stage", "secondary", "--part", part,
+              "--report-dir", tmp_path / "reports")
+    alone, reused = tmp_path / "alone", tmp_path / "reused"
+    _run("prepare", *common, "--run-dir", alone)
+    _run("cell", "--run-dir", alone, "--all")
+    _run("prepare", *common, "--run-dir", reused, "--base-run", statics_run)
+    plan, config = rerun.load_plan(reused)
+    assert plan["base_run"] == str(statics_run) and len(plan["base_config_hash"]) == 64
+
+    import utils.data_analysis_04_hrs_chronic_cnn_benchmarks as benchmarks_module
+    from utils.data_analysis_04_hrs_chronic_cnn import tune as real_tune
+
+    tuned, benchmarked = [], []
+    real_fit = benchmarks_module.fit_benchmarks
+
+    def spy_tune(data, rows, network, config, seed, *args, **kwargs):
+        tuned.append((id(data), len(rows), network))
+        return real_tune(data, rows, network, config, seed, *args, **kwargs)
+
+    def spy_fit(data, train, test, config, seed, inner, only=None, **kwargs):
+        benchmarked.append((id(data), len(train), tuple(only or ())))
+        return real_fit(data, train, test, config, seed, inner, only=only, **kwargs)
+
+    modules = ["utils.data_analysis_06_secondary", "utils.data_analysis_04_hrs_chronic_cnn_comparisons",
+               "utils.data_analysis_04_hrs_chronic_cnn_subgroups", "utils.data_analysis_04_hrs_chronic_cnn_patterns",
+               "utils.data_analysis_04_hrs_chronic_cnn_learning_curve", "utils.data_analysis_04_hrs_chronic_cnn_stability"]
+    import importlib
+
+    loaded = {m: importlib.import_module(m) for m in modules}
+    patches = [mock.patch.object(module, name, spy) for module in loaded.values()
+               for name, spy in (("tune", spy_tune), ("fit_benchmarks", spy_fit)) if hasattr(module, name)]
+    full = set()
+    for p in patches:
+        p.start()
+    try:
+        for index, entry in enumerate(plan["cells"]):
+            data = rerun.load_dataset(reused, entry["task"])
+            full.add((id(data), entry["n_train"]))
+            assert rerun.compute_cell(reused, plan, config, index)
+    finally:
+        for p in patches:
+            p.stop()
+    if part in ("time_order", "learning_curve"):  # the spies see the fits that still happen (other arms, shares)
+        assert tuned and benchmarked
+    reused_models = {"rnn", "lightgbm_cells", "elastic_net_cells"}
+    assert not [t for t in tuned if (t[0], t[1]) in full and t[2] == "rnn"]  # the GRU is never tuned on its base rows
+    assert not [b for b in benchmarked if (b[0], b[1]) in full and reused_models & set(b[2])]
+    if part == "stability":
+        statics_cells = _cell_results(statics_run)
+        for found, base in zip(_cell_results(reused), statics_cells):
+            assert found["hyperparameters"]["rnn"] == base["hyperparameters"]["rnn"]
+    else:
+        assert all(_same(a, b) for a, b in zip(_cell_results(reused), _cell_results(alone)))
+        assert len(_cell_results(reused)) == len(plan["cells"])
+
+
+def _fake_base(statics_run: Path, root: Path, change) -> Path:
+    import shutil
+
+    fake = root / "fake_base"
+    fake.mkdir()
+    shutil.copy(statics_run / "config.json", fake / "config.json")
+    plan = json.loads((statics_run / "plan.json").read_text())
+    change(plan)
+    (fake / "plan.json").write_text(json.dumps(plan))
+    return fake
+
+
+@pytest.mark.parametrize("change,message", [
+    (lambda p: p.update(cohort="bcs70"), "secondary statics run"),
+    (lambda p: p.update(part="time_order"), "secondary statics run"),
+    (lambda p: p.update(frozen_recipe_hash="0" * 64), "another frozen development recipe"),
+    (lambda p: p.update(cells=[c for c in p["cells"] if c["repeat"] == 0]), "this part needs"),
+    (lambda p: p.update(tasks=["diabe"]), "has no task"),
+])
+def test_prepare_refuses_a_base_run_that_does_not_match(change, message, statics_run, tmp_path):
+    fake = _fake_base(statics_run, tmp_path, change)
+    done = subprocess.run([PYTHON, str(SCRIPT), "prepare", "--profile", "smoke", "--rand-file", FIXTURE, "--tasks",
+                           "death", "--stage", "secondary", "--part", "time_order", "--run-dir", tmp_path / "x",
+                           "--report-dir", tmp_path, "--base-run", fake], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode != 0 and message in done.stderr + done.stdout
+
+
+def test_statics_cannot_reuse_base_fits(statics_run, tmp_path):
+    done = subprocess.run([PYTHON, str(SCRIPT), "prepare", "--profile", "smoke", "--rand-file", FIXTURE, "--tasks",
+                           "death", "--stage", "secondary", "--part", "statics", "--run-dir", tmp_path / "x",
+                           "--report-dir", tmp_path, "--base-run", statics_run], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode != 0 and "statics makes" in done.stderr + done.stdout
+
+
+def test_the_statics_report_holds_no_base_fit(statics_run):
+    reports = statics_run.parent / "reports"
+    text = next(reports.glob("06_rerun_hrs_secondary_statics_*[0-9].json")).read_text()
+    assert "base_p" not in text and "base_member_p" not in text and "_rnn.pt" not in text
+    assert len(list((statics_run / "cells").rglob("*_rnn.pt"))) == 4  # saved in the blind run directory only

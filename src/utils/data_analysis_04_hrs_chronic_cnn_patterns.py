@@ -32,6 +32,7 @@ accumulation levels should leave it nothing.
 
 from __future__ import annotations
 
+import time
 import warnings
 from typing import Any
 
@@ -176,13 +177,31 @@ def pattern_networks(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def patterns_fold(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-                  seed: int) -> dict[str, Any]:
-    """Every benchmark's and network's P(case) on ``test``, with the run's seeds."""
+                  seed: int, base: dict[str, Any] | None = None, progress=None) -> dict[str, Any]:
+    """Every benchmark's and network's P(case) on ``test``, with the run's seeds. ``base`` (D61, ``--base-run``):
+    ``{"p", "hyper"}`` of the same cell's statics fits; a model found there is not refitted. ``progress(stage,
+    seconds)``, if given, hears the benchmarks' and the networks' ends."""
     spec = config["patterns"]
-    inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
-    p, _, _ = fit_benchmarks(data, train, test, config, seed, inner, only=tuple(spec["benchmarks"]))
-    p_net, hyper = _networks(data, train, test, {**config, "networks": pattern_networks(config)}, seed)
-    return {"p": {**p, **p_net}, "hyperparameters": hyper}
+    base_p, base_hyper = (base or {}).get("p", {}), (base or {}).get("hyper", {})
+    start = time.perf_counter()
+    missing = [b for b in spec["benchmarks"] if b not in base_p]
+    p: dict[str, np.ndarray] = {}
+    if missing:
+        inner = household_folds(data.y[train], data.household[train], config["inner_folds"], seed + 7)
+        p, _, _ = fit_benchmarks(data, train, test, config, seed, inner, only=tuple(missing))
+    p.update({b: base_p[b] for b in spec["benchmarks"] if b in base_p})
+    if progress:
+        progress(f"benchmarks ({len(spec['benchmarks']) - len(missing)} reused)", time.perf_counter() - start)
+    start = time.perf_counter()
+    networks = pattern_networks(config)
+    reused = {n: base_p[n] for n in networks if n in base_p and n in base_hyper}
+    p_net, hyper = _networks(data, train, test, {**config, "networks": {n: v for n, v in networks.items()
+                                                                        if n not in reused}}, seed)
+    p_net.update(reused)
+    hyper.update({n: base_hyper[n] for n in reused})
+    if progress:
+        progress(f"networks ({len(reused)} reused)", time.perf_counter() - start)
+    return {"p": {**p, **{n: p_net[n] for n in networks}}, "hyperparameters": {n: hyper[n] for n in networks}}
 
 
 # --- summary -------------------------------------------------------------------------------------

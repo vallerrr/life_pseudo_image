@@ -169,3 +169,52 @@ def test_the_secondary_stage_reads_the_frozen_recipe_of_that_development_run(tmp
                   "--dry-run", env={"PSEUDO_IMAGE_DATA": str(tmp_path)})
     assert dry.returncode == 0, dry.stderr
     assert Path(json.loads(dry.stdout)["launch"]["output"]).name.startswith("hrs_rerun_secondary_statics-")
+
+
+@pytest.mark.parametrize("extra,message", [
+    (("--cohort", "hrs", "--stage", "secondary", "--part", "statics", "--frozen-hash", "f" * 64, "--base-run", "/b"),
+     "after statics"),
+    (("--cohort", "hrs", "--base-run", "/b"), "after statics"),
+])
+def test_the_login_node_refuses_base_run_on_statics_or_outside_the_secondary_stage(extra, message, tmp_path):
+    result = _launch(*NEW, *extra, "--dry-run", env={"PSEUDO_IMAGE_DATA": str(tmp_path)})
+    assert result.returncode == 2 and message in result.stderr
+
+
+def test_a_resume_refuses_base_run():
+    result = _launch("slurm", "--account", "acct", "--resume", "/somewhere", "--base-run", "/b")
+    assert result.returncode == 2 and "--base-run" in result.stderr
+
+
+def test_the_base_run_must_be_a_finalized_statics_run_of_the_same_recipe(tmp_path):
+    base = tmp_path / "hrs_rerun_secondary_statics-abc"
+    base.mkdir()
+    plan = {"cohort": "hrs", "stage": "secondary", "part": "statics", "frozen_recipe_hash": "f" * 64}
+    (base / "plan.json").write_text(json.dumps(plan))
+    rerun = {"cohort": "hrs", "frozen_hash": "f" * 64, "base_run": str(base)}
+    with pytest.raises(ValueError, match="not a finalized run"):
+        bootstrap.check_base_run(rerun)
+    (base / "finalized.json").write_text("{}")
+    bootstrap.check_base_run(rerun)  # finalized, statics, the same recipe
+    for key, value in (("cohort", "bcs70"), ("part", "time_order"), ("frozen_hash", "0" * 64)):
+        bad = {**rerun, key: value} if key != "part" else rerun
+        if key == "part":
+            (base / "plan.json").write_text(json.dumps({**plan, "part": value}))
+        with pytest.raises(ValueError, match="statics run of this cohort"):
+            bootstrap.check_base_run(bad)
+        (base / "plan.json").write_text(json.dumps(plan))
+
+
+def test_a_later_part_passes_its_base_run_to_prepare(tmp_path):
+    run = tmp_path / "hrs_rerun_development-abc"
+    run.mkdir()
+    (run / "finalized.json").write_text(json.dumps({"config_hash": "f" * 64}))
+    spec = {"output": str(tmp_path / "hrs_rerun_secondary_time_order-xyz"),
+            "rerun": {"cohort": "hrs", "profile": "rerun", "stage": "secondary", "tasks": None, "frozen_hash": "f" * 64,
+                      "part": "time_order", "rand_file": None, "data_root": None, "base_run": "/runs/statics"}}
+    args = [str(a) for a in experiment.rerun_arguments(spec, "prepare")]
+    assert args[args.index("--base-run") + 1] == "/runs/statics"
+    dry = _launch(*NEW, "--cohort", "hrs", "--stage", "secondary", "--part", "time_order", "--frozen-hash", "f" * 64,
+                  "--base-run", str(tmp_path / "statics"), "--dry-run", env={"PSEUDO_IMAGE_DATA": str(tmp_path)})
+    assert dry.returncode == 0, dry.stderr
+    assert json.loads(dry.stdout)["launch"]["rerun"]["base_run"] == str((tmp_path / "statics").resolve())

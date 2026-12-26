@@ -729,16 +729,23 @@ def _train(data: ChronicDataset, fit_rows: np.ndarray, stop_rows: np.ndarray, sc
     if labels is not None:
         train_t = (*train_t[:2], torch.from_numpy(labels[fit_rows].astype(np.float32)))
         stop_t = (*stop_t[:2], torch.from_numpy(labels[stop_rows].astype(np.float32)))
-    architecture = config["networks"][network]["architecture"]
-    reads_age = architecture.get("type", network) == "records" or architecture.get("age")  # D53, D57
-    if reads_age and data.bin_ages is not None:  # BCS70: the sweeps' ages
-        architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
+    architecture = resolved_architecture(config, network, data)
     configure_torch(config)  # D60: the run's thread count, deterministic kernels
     fill = torch.from_numpy(np.nan_to_num(np.broadcast_to(scaler.image.fill, data.X.shape[1:])).astype(np.float32))
     model, epochs, _ = fit_classifier(
         train_t, stop_t, network, architecture, hyper, config["training"], seed, resolve_device(config["device"]), fill,
     )
     return model, epochs
+
+
+def resolved_architecture(config: dict[str, Any], network: str, data: ChronicDataset) -> dict[str, Any]:
+    """A network's architecture as built: with the bins' ages (``times``) where it reads age and the cohort has
+    them (BCS70's sweeps; D53, D57)."""
+    architecture = config["networks"][network]["architecture"]
+    reads_age = architecture.get("type", network) == "records" or architecture.get("age")
+    if reads_age and data.bin_ages is not None:
+        architecture = {**architecture, "times": [float(a) for a in data.bin_ages]}
+    return architecture
 
 
 def _labels(data: ChronicDataset, rows: np.ndarray, y_override: np.ndarray | None) -> np.ndarray | None:

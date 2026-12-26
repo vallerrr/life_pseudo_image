@@ -2251,6 +2251,27 @@ timings set how many repeats the costlier parts get. Each part runs every repeat
 `repeats: k` (`secondary.parts.<part>.repeats`, repeats 0 to k − 1). Time order is on hold until those timings are in.
 Time order, shared rows, the learning curve and stability will likely take 3 or 5 repeats.
 
+*Base fits reused (`--base-run`, 2026-12-26).* Statics fits the GRU, LightGBM cells and the elastic net once per cell,
+and several later parts would fit the same models again on the same rows with the same seeds. Statics therefore keeps
+each cell's base fits in its blind run directory: the GRU ensemble as plain weights and scaler values
+(`secondary_r<repeat>_f<fold>_rnn.pt`), and every model's test-fold predictions and the GRU members' predictions in the
+cell's arrays. A later part prepared with `--base-run <statics run directory>` reuses them:
+* time order and shared rows: the original arm;
+* disagreement and pathways: the predictions, and the GRU's EG maps drawn from the loaded ensemble with the same
+  baselines and seed (pathways still refits its extra seeds);
+* life course: the three models' predictions (the other benchmarks are fitted);
+* learning curve: the 100% share (the smaller shares are fitted);
+* stability: the GRU's hyperparameters, so its search does not run. Its seed, fold and row-order refits run as before.
+
+Reuse changes no result: on the fixture every part except stability is bit-identical with and without it. Stability
+differs because it would otherwise search with a seed of its own. The option is optional, and every part still runs
+alone.
+
+`prepare` refuses a base run of another cohort, part, frozen recipe or data file, or with other folds, fewer repeats
+or missing tasks. Each cell checks its base cell's config hash, seed, thread count and test rows. The launcher refuses
+`--base-run` on statics, with `--resume`, or on a statics run that is not finalized. The base predictions are per
+person: they stay in the run directory, and no report reads them.
+
 *Parts* (every task of both cohorts unless stated)
 1. **Time order** (D38, D47). Arms: `history` (earlier waves shuffled, latest kept), `person` (all waves shuffled), and
    `latest` (only the latest observation of each row). The GRU is retuned per arm, and LightGBM cells and the elastic
@@ -2367,7 +2388,12 @@ in the main run covers the format question the flat MLP did not.
   `gap_models`, `groups`, `strata`, `events`, `stacks`, `averages`) and any empty dict, so `extra_networks: {}`
   removes the records GRU from the life-course part.
 * **Tasks.** A part's own task list filters `--tasks`; `--tasks` never adds a task back.
+* **Base fits.** `save_ensemble` / `load_ensemble` (weights-only loading), `06_rerun.py prepare --base-run`
+  (`base_run_fields`), `load_base_cell` per cell, and a `base` argument to each part's fold function
+  (`fold_predictions`, `fold_maps`, `patterns_fold`, `learning_curve_fold`; `stability_fold(hyper_override=...)`).
+  The launcher takes `--base-run` and checks it on the login node.
 * **Progress.** Each secondary cell prints its start, each stage, arm or share as it ends, and its total seconds.
-* **Checks (2026-12-26).** `tests/test_secondary.py` (26) and the launch tests. Every part ran end to end on the HRS
+* **Checks (2026-12-26).** `tests/test_secondary.py` (40, with the reuse equivalence on six parts) and the launch
+  tests. Every part ran end to end on the HRS
   fixture, and statics, life course and disagreement on the BCS70 fixture.
 * **Open: BCS70 life course.** Only degree by 34 runs. The adult outcomes need D55 rules of their own.
