@@ -319,7 +319,8 @@ def expected_gradients(
     chunk: int = 64,
     target: Callable[[torch.Tensor], torch.Tensor] | None = None,
     observed_reference: bool = False,
-) -> np.ndarray:
+    static_baselines: torch.Tensor | None = None,
+) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
     """Per-person Expected Gradients on the value plane, ``(n, C, T)``.
 
     Integrated Gradients averaged over baselines drawn from the training set, one
@@ -335,12 +336,25 @@ def expected_gradients(
     row is not compared with the imputed value of baselines who never answered it,
     which shrinks ``x - x'`` there. A cell no baseline observed keeps the default draw
     (plane 1 is the mask). False is every earlier map, analyses 02 and 03 included.
+
+    ``static_baselines`` (D61), ``(B, P)`` rows matching ``baselines``: the static covariates move along the
+    same path too, each draw's reference being the static vector of the baseline drawn for it (the same row as
+    the cells' default draw, so no extra random numbers are drawn), and the result is ``(cells (n, C, T),
+    statics (n, P))``. Cells and statics then share one total. Without it the statics stay the explicand's own,
+    as in every map before D61. The mask and Delta planes never move.
     """
     model.eval()
     device = next(model.parameters()).device
     image, static, baselines = image.to(device), static.to(device), baselines.to(device)
     rng = np.random.default_rng(seed)
     out = np.empty((image.shape[0],) + tuple(image.shape[2:]), dtype=np.float32)
+    with_statics = static_baselines is not None
+    if with_statics:
+        static_baselines = static_baselines.to(device)
+        if static_baselines.shape != (baselines.shape[0], static.shape[1]):
+            raise ValueError(f"static_baselines must be (baselines, statics) = {(baselines.shape[0], static.shape[1])}, "
+                             f"got {tuple(static_baselines.shape)}")
+        out_static = np.empty((image.shape[0], static.shape[1]), dtype=np.float32)
     if observed_reference:
         seen = baselines[:, 1] > 0.5                                     # (B, C, T)
         n_seen = seen.sum(dim=0)                                         # observers per cell
@@ -364,12 +378,23 @@ def expected_gradients(
         point = (reference + alpha * (values - reference)).requires_grad_(True)
         path = torch.cat([point[:, None], x_rep[:, 1:]], dim=1)
 
-        cif = (target or disease_cif_at_end)(model(path, static[start : start + b].repeat_interleave(n_samples, dim=0)))
-        # A model that never reads the values (an oracle with no history term) gets
-        # no gradient at all, and that is zero attribution, not an error.
-        (grad,) = torch.autograd.grad(cif.sum(), point, allow_unused=True)
+        s_rep = static[start : start + b].repeat_interleave(n_samples, dim=0)
+        if with_statics:
+            s_reference = static_baselines[pick]
+            s_point = (s_reference + alpha[:, :, 0] * (s_rep - s_reference)).requires_grad_(True)
+            cif = (target or disease_cif_at_end)(model(path, s_point))
+            grad, s_grad = torch.autograd.grad(cif.sum(), (point, s_point), allow_unused=True)
+            if s_grad is None:
+                s_grad = torch.zeros_like(s_point)
+            s_attribution = ((s_rep - s_reference) * s_grad).reshape(b, n_samples, -1)
+            out_static[start : start + b] = s_attribution.mean(dim=1).detach().cpu().numpy()
+        else:
+            cif = (target or disease_cif_at_end)(model(path, s_rep))
+            # A model that never reads the values (an oracle with no history term) gets
+            # no gradient at all, and that is zero attribution, not an error.
+            (grad,) = torch.autograd.grad(cif.sum(), point, allow_unused=True)
         if grad is None:
             grad = torch.zeros_like(point)
         attribution = ((values - reference) * grad).reshape(b, n_samples, *values.shape[1:])
         out[start : start + b] = attribution.mean(dim=1).detach().cpu().numpy()
-    return out
+    return (out, out_static) if with_statics else out

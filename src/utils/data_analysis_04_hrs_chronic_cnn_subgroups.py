@@ -176,9 +176,31 @@ def subgroup_masks(data: ChronicDataset, features: dict[str, np.ndarray], p_stat
     if {"father_education", "mother_education"} <= set(s):
         missing = np.isnan(s["father_education"]) | np.isnan(s["mother_education"])
         add("parent_education", {"missing": missing, "known": ~missing})
+    # BCS70's statics, from the birth survey (D61): each split where its meaning is fixed, not at sample quantiles.
+    if "mother_age" in s:
+        a = s["mother_age"]
+        add("mother_age", {"under_20": a < 20, "20_29": (a >= 20) & (a < 30), "30_plus": a >= 30})
+    if "mother_left_school" in s:
+        a = s["mother_left_school"]
+        add("mother_left_school", {"by_15": a <= 15, "16_plus": a >= 16})
+    if "maternal_smoking" in s:
+        add("maternal_smoking", {"smoked": s["maternal_smoking"] == 1, "did_not": s["maternal_smoking"] == 0})
+    if "birthweight" in s:
+        w = s["birthweight"]
+        add("birthweight", {"under_2500g": w < 2500, "2500g_plus": w >= 2500})
+    if "gestation" in s:
+        g = s["gestation"]
+        add("gestation", {"preterm": g < 37, "term": g >= 37})
     add("observed_bins", _thirds(features["observed:bins"], "bins"))
     first = features["observed:first_bin"]
-    add("entry", {"by_56": first <= 3, "after_56": first > 3})
+    if data.bin_ages is None:  # HRS: two-year bins from 50, so bin 3 ends at 56
+        add("entry", {"by_56": first <= 3, "after_56": first > 3})
+    else:  # BCS70: the age of the first sweep observed (sweeps run 0-51)
+        ages = np.asarray(data.bin_ages, dtype=float)
+        known = np.isfinite(first)
+        age = np.full(len(first), np.nan)
+        age[known] = ages[first[known].astype(int) - 1]
+        add("entry", {"birth": age == 0, "childhood": (age > 0) & (age <= 16), "adult": age > 16})
     lb = features["observed:leave_behind"]
     add("leave_behind", {"any": lb == 1, "none": lb == 0})
     channels = list(data.channel_names)
@@ -307,18 +329,24 @@ def summarise(data: ChronicDataset, folds: list[tuple[np.ndarray, np.ndarray]], 
                 compared[name]["gaps"][net][ref]["p_holm"] = value
     out["subgroups"] = compared
 
-    # 3. where a network and the reference disagree most
-    ref = spec["reference"]
-    out["disagreement"] = {"reference": ref, "top_share": spec["top_share"]}
-    for net in networks:
-        split = disagreement(y, p[net], p[ref], fold, spec["top_share"])
-        out["disagreement"][net] = {
-            "network_better_share": {
-                label: float(split[f"{label}_network_better"].sum()
-                             / max(1, split[f"{label}_network_better"].sum() + split[f"{label}_reference_better"].sum()))
-                for label in ("cases", "controls")},
-            "groups": {name: profile(mask, features, Z, data.M, eg, conc, report) for name, mask in split.items()},
-        }
+    # 3. where a network and the reference disagree most; with `references` (D61), against each of them as well
+    def disagreement_with(ref: str) -> dict[str, Any]:
+        block: dict[str, Any] = {"reference": ref, "top_share": spec["top_share"]}
+        for net in networks:
+            split = disagreement(y, p[net], p[ref], fold, spec["top_share"])
+            block[net] = {
+                "network_better_share": {
+                    label: float(split[f"{label}_network_better"].sum()
+                                 / max(1, split[f"{label}_network_better"].sum() + split[f"{label}_reference_better"].sum()))
+                    for label in ("cases", "controls")},
+                "groups": {name: profile(mask, features, Z, data.M, eg, conc, report) for name, mask in split.items()},
+            }
+        return block
+
+    out["disagreement"] = disagreement_with(spec["reference"])
+    if spec.get("references"):
+        out["disagreement_by_reference"] = {ref: (out["disagreement"] if ref == spec["reference"] else disagreement_with(ref))
+                                            for ref in spec["references"]}
     return out
 
 

@@ -1,6 +1,6 @@
 # Running the D60 rerun on a Slurm cluster
 
-The launcher runs one **stage** (development or lockbox) of one **cohort** (HRS or BCS70) of the D60 rerun. The work is split into cells: one cell is one task × repeat × fold for development, or one task × seed for the lockbox. Cells are computed on a Slurm cluster, and one aggregate report is written once every cell is done. It is adapted from the `aleatoric_luck` launcher: the same login-node checks, the same Slurm journal, the same shared counter for handing out cells and the same rules for resuming.
+The launcher runs one **stage** (development, lockbox, or a secondary part) of one **cohort** (HRS or BCS70) of the D60 rerun. The work is split into cells: one cell is one task × repeat × fold for development, or one task × seed for the lockbox. Cells are computed on a Slurm cluster, and one aggregate report is written once every cell is done. It is adapted from the `aleatoric_luck` launcher: the same login-node checks, the same Slurm journal, the same shared counter for handing out cells and the same rules for resuming.
 
 - [Before you start](#before-you-start)
 - [The order of runs](#the-order-of-runs)
@@ -53,7 +53,18 @@ bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage loc
   --frozen-hash HASH --nodes 1 --time 3-00:00:00
 ```
 
-The launcher refuses any hash that is not the hash of a finalized development run of that cohort and profile. The compute job checks the hash again against the config it actually loads. Afterwards, `python src/data_analysis/06_rerun.py verdict --report <hrs lockbox report> <bcs70 lockbox report>` gives D60's win / tie / loss over all tasks.
+The launcher refuses any hash that is not the hash of a finalized development run of that cohort and profile. The compute job checks the hash again against the config it actually loads. Afterwards, `python src/data_analysis/06_rerun.py verdict --report <hrs lockbox report> <bcs70 lockbox report>` gives D60's win / tie / inconclusive over all tasks.
+
+**5. The secondary analyses (D61)**, after both lockboxes, one part at a time, with the cohort's development hash:
+
+```bash
+bash run.sh slurm --profile bmrc --account YOUR_ACCOUNT --cohort hrs --stage secondary --part time_order \
+  --frozen-hash HASH --nodes 1 --time 3-00:00:00
+```
+
+Parts: `time_order`, `shared_rows` (HRS only), `disagreement`, `life_course`, `learning_curve`, `stability`, `pathways`, `statics`. Every person of a task enters 5 folds × 10 repeats (no lockbox). The launcher takes the frozen recipe from the finalized development run with that hash: its `config.json`, keeping only the image GRU. Each part's own settings come from the current config's `secondary` block. A timing run (`--max-cells`) works as for development. Afterwards:
+- `python src/data_analysis/06_rerun.py figures --report <secondary reports>` draws the figures;
+- `python src/data_analysis/06_rerun.py cohorts --report <both cohorts' time_order, shared_rows, learning_curve and statics reports>` tabulates the same outcome in both cohorts.
 
 Reports are aggregate (D22); they and the `_rows.csv` are what you bring back. **The run directories never leave the cluster.**
 

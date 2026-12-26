@@ -159,10 +159,12 @@ def deletion(model, image: torch.Tensor, static: torch.Tensor, y: np.ndarray, at
 
 # --- one fold -------------------------------------------------------------------------------------
 def stability_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray, config: dict[str, Any],
-                   min_cell: int) -> dict[str, Any]:
-    """Every map this fold contributes, and the fold's faithfulness curves."""
+                   min_cell: int, seed: int | None = None) -> dict[str, Any]:
+    """Every map this fold contributes, and the fold's faithfulness curves. ``seed``: a D61 cell's seed
+    (shared_design); by default the fold's own, as every run before D61."""
     spec = config["stability"]
-    seed = seed_for(data.condition, data.status_bin, f"stability{fold}")
+    if seed is None:
+        seed = seed_for(data.condition, data.status_bin, f"stability{fold}")
     att = config["attribution"]
     rng = np.random.default_rng(seed)
     explain = np.sort(rng.choice(len(test), size=min(att["n_explain"], len(test)), replace=False))

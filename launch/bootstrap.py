@@ -81,11 +81,12 @@ def launch(args, spec):
         if result.returncode:
             raise ValueError("A run directory inside the checkout must be Git-ignored (it holds blind data)")
     rerun = spec["rerun"]
-    if rerun["stage"] == "lockbox":
+    if rerun["stage"] in ("lockbox", "secondary"):
         finalized = common.development_hashes(output.parent, rerun["cohort"], rerun["profile"])
         if rerun["frozen_hash"] not in finalized:
             raise ValueError("--frozen-hash is not the config hash of a finalized development run of this cohort and "
-                             "profile; the lockbox opens only with a recipe written down from development results")
+                             "profile; the lockbox opens, and the secondary analyses start (D61), only from a recipe "
+                             "written down from development results")
     if spec["bootstrap"]["wheelhouse"]:
         common.download_wheels(spec["bootstrap"]["wheelhouse"])
     spec.update(source={**source, "requirements_sha256": common.sha256(common.REQUIREMENTS)})

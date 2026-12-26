@@ -166,10 +166,13 @@ def tune_lightgbm(X: np.ndarray, y: np.ndarray, inner: list, config: dict[str, A
 
 
 def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, config: dict[str, Any], seed: int,
-                   inner: list, only: tuple[str, ...] | None = None) -> tuple[dict[str, np.ndarray], dict[str, Any], dict[str, float]]:
+                   inner: list, only: tuple[str, ...] | None = None,
+                   models_out: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], dict[str, Any], dict[str, float]]:
     """Fit every benchmark (or those in ``only``) on ``train``; return test-fold P(case), tuning records, seconds.
 
-    ``inner`` holds (fit, validation) index pairs into ``train``, grouped by household.
+    ``inner`` holds (fit, validation) index pairs into ``train``, grouped by household. ``models_out``, when given,
+    receives each fitted benchmark as ``{"model", "features", "seen"}`` (``seen``: the feature columns kept, or None
+    for all), so it can predict on a changed dataset: :func:`predict_benchmark` (D61's sex flip and permutations).
     """
     unknown = set(only or ()) - set(BENCHMARKS) - set(EXTRA_BENCHMARKS)
     if unknown:
@@ -188,19 +191,25 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
         predictions[name] = fit_predict()
         seconds[name] = time.perf_counter() - start
 
-    def linear(features, model_factory):
+    def keep(name: str, model, features, seen) -> None:
+        if models_out is not None:
+            models_out[name] = {"model": model, "features": features, "seen": seen}
+
+    def linear(features, model_factory, name: str):
         def fit_predict() -> np.ndarray:
             tr, te = features(data, train), features(data, test)
             model = _linear(model_factory())
             model.fit(tr, y)
+            keep(name, model, features, None)
             return model.predict_proba(te)[:, 1]
         return fit_predict
 
-    timed("logistic_static", linear(static_features, lambda: LogisticRegression(max_iter=2000)))
-    timed("logistic_summary", linear(summary_features, lambda: _ridge_cv(config, inner)))
+    timed("logistic_static", linear(static_features, lambda: LogisticRegression(max_iter=2000), "logistic_static"))
+    timed("logistic_summary", linear(summary_features, lambda: _ridge_cv(config, inner), "logistic_summary"))
     # A task whose image covers one default window gets its own (D60: degree_34, image 0-16, childhood windows).
     windows = config["benchmarks"].get("windows_by_task", {}).get(data.condition, config["benchmarks"]["windows"])
-    timed("logistic_windows", linear(lambda d, r: window_features(d, r, windows), lambda: _ridge_cv(config, inner)))
+    timed("logistic_windows", linear(lambda d, r: window_features(d, r, windows), lambda: _ridge_cv(config, inner),
+                                     "logistic_windows"))
 
     def elastic_net() -> np.ndarray:
         tr, te = cell_features(data, train), cell_features(data, test)
@@ -212,6 +221,7 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
         fitted = model[-1]
         tuning["elastic_net_cells"] = {"C": float(np.ravel(fitted.C_)[0]), "l1_ratio": float(np.ravel(fitted.l1_ratio_)[0]),
                                        "nonzero": int((fitted.coef_ != 0).sum())}
+        keep("elastic_net_cells", model, cell_features, seen)
         return model.predict_proba(te[:, seen])[:, 1]
 
     timed("elastic_net_cells", elastic_net)
@@ -231,6 +241,7 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
             seen = _seen_columns(tr)
             model, best, scores = tune_lightgbm(tr[:, seen], y, inner, config, seed)
             tuning[name] = {"best": best, "grid": scores}
+            keep(name, model, features, seen)
             return model.predict_proba(te[:, seen])[:, 1]
         return fit_predict
 
@@ -246,3 +257,12 @@ def fit_benchmarks(data: ChronicDataset, train: np.ndarray, test: np.ndarray, co
             return model.predict_proba(mask_features(data, test))[:, 1]
         timed("lightgbm_mask", mask_fit_predict)
     return predictions, tuning, seconds
+
+
+def predict_benchmark(fitted: dict[str, Any], data: ChronicDataset, rows: np.ndarray) -> np.ndarray:
+    """P(case) of a benchmark kept by ``fit_benchmarks(models_out=...)`` on ``rows`` of ``data`` (which may differ
+    from the dataset it was fitted on, e.g. a static flipped or a row permuted)."""
+    X = fitted["features"](data, rows)
+    if fitted["seen"] is not None:
+        X = X[:, fitted["seen"]]
+    return fitted["model"].predict_proba(X)[:, 1]

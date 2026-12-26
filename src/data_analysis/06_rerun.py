@@ -10,6 +10,8 @@ Commands, in order:
     status     how many cells are done
     finalize   every cell present -> one report: rows per cell x model, means, gaps with intervals, maps
     verdict    D60's win / tie / inconclusive from lockbox reports (reads reports only)
+    cohorts    D61 part 7: the same outcome in both cohorts, from secondary reports (reads reports only)
+    figures    D61: figures from a secondary report (reads reports only)
 
 Development first; the lockbox only with the frozen recipe's hash, which ``prepare`` printed for development::
 
@@ -20,6 +22,15 @@ Development first; the lockbox only with the frozen recipe's hash, which ``prepa
     python src/data_analysis/06_rerun.py cell --cohort hrs --profile rerun --stage lockbox --all
     python src/data_analysis/06_rerun.py finalize --cohort hrs --profile rerun --stage lockbox
     python src/data_analysis/06_rerun.py verdict --report <hrs lockbox report> <bcs70 lockbox report>
+
+The secondary analyses (D61), after both lockboxes: one run directory per part, on every person of a task, from the
+development run's frozen config (``--frozen-config <development run>/config.json``; the parts' own settings come
+from the current config)::
+
+    python src/data_analysis/06_rerun.py prepare --cohort hrs --profile rerun --stage secondary --part time_order \
+        --frozen-config <development run dir>/config.json
+    python src/data_analysis/06_rerun.py cell --cohort hrs --profile rerun --stage secondary --part time_order --all
+    python src/data_analysis/06_rerun.py finalize --cohort hrs --profile rerun --stage secondary --part time_order
 
 On the fixtures: ``--profile smoke --rand-file tests/fixtures/randhrs_fixture.dta`` (HRS) or
 ``--cohort bcs70 --profile smoke --data-root tests/fixtures/bcs70_fixture``, with ``--run-dir`` in a scratch folder.
@@ -54,13 +65,16 @@ import torch  # noqa: E402
 
 from utils.data_analysis_04_hrs_chronic_cnn import MapTotals, members_mean, run_fold  # noqa: E402
 from utils.data_analysis_04_hrs_chronic_cnn_benchmarks import BENCHMARKS  # noqa: E402
-from utils.shared_design import (DEVELOPMENT, LOCKBOX, Cell, Design, config_hash, design_section,  # noqa: E402
-                                 development_cells, lockbox_cells, lockbox_split, require_frozen, task_key)
+from utils.data_analysis_06_secondary import (PARTS, join_arrays, part_repeats, part_tasks,  # noqa: E402
+                                              run_part, secondary_config, split_arrays, summarise_part)
+from utils.shared_design import (DEVELOPMENT, LOCKBOX, SECONDARY, Cell, Design, config_hash,  # noqa: E402
+                                 design_section, development_cells, lockbox_cells, lockbox_hash, lockbox_split,
+                                 require_frozen, secondary_cells, task_key)
 from utils.shared_reproducibility import git_hash  # noqa: E402
 from utils.shared_rerun import (COMPARATORS, GAP_METRICS, PRIMARY, add_holm, corrected_t, overall,  # noqa: E402
                                 seed_mean_gaps, verdict)
 from utils.shared_runtime import n_threads  # noqa: E402
-from utils.shared_secure_report import SecureReport, error_location, guarded  # noqa: E402
+from utils.shared_secure_report import MIN_CELL, SecureReport, error_location, guarded  # noqa: E402
 
 NOTEBOOK = "06_rerun"
 SCRIPTS = {"hrs": "04_hrs_chronic_cnn.py", "bcs70": "05_bcs70_cnn.py"}
@@ -76,8 +90,9 @@ def cohort_script(cohort: str):
     return module
 
 
-def default_run_dir(cohort: str, profile: str, stage: str) -> Path:
-    return P.ANALYSIS_DATA_DIR / "rerun" / f"{cohort}_{profile}_{stage}"
+def default_run_dir(cohort: str, profile: str, stage: str, part: str | None = None) -> Path:
+    suffix = f"_{part}" if stage == SECONDARY else ""
+    return P.ANALYSIS_DATA_DIR / "rerun" / f"{cohort}_{profile}_{stage}{suffix}"
 
 
 def _atomic_write(path: Path, write) -> None:
@@ -107,18 +122,20 @@ def _jsonable(value: Any) -> Any:
 
 # --- prepare ---------------------------------------------------------------------------------
 def build_datasets(cohort: str, config: dict[str, Any], args) -> dict[str, Any]:
-    """task name -> ChronicDataset, built as analysis 04 / 05 build them."""
+    """task name -> ChronicDataset, built as analysis 04 / 05 build them. The tasks are the config's
+    (``conditions`` / ``tasks``): ``prepare`` has already put ``--tasks`` there, filtered by the part's own list at
+    the secondary stage, so ``--tasks`` never re-adds a task the part leaves out."""
     script = cohort_script(cohort)
     if cohort == "hrs":
         from utils.shared_hrs_chronic import chronic_columns
         from utils.shared_hrs_ingest import read_rand
-        conditions = args.tasks or config["conditions"]
+        conditions = list(config["conditions"])
         frame = read_rand(args.rand_file, columns=chronic_columns(conditions, config["channel_set"]))
         return {c: script.build_dataset(frame, c, config, config["status_bin"]) for c in conditions}
     from utils.shared_bcs70_tasks import TASKS, build_task_dataset
     from utils.shared_bcs70_variables import build_table
     table = build_table(args.data_root)
-    return {t: build_task_dataset(table, TASKS[t], tuple(config["static_set"])) for t in args.tasks or config["tasks"]}
+    return {t: build_task_dataset(table, TASKS[t], tuple(config["static_set"])) for t in config["tasks"]}
 
 
 def _data_file(cohort: str, args) -> Path:
@@ -130,15 +147,49 @@ def _data_file(cohort: str, args) -> Path:
 
 def plan_cells(data, design: Design, stage: str) -> list[Cell]:
     task = task_key(data.condition, data.status_bin)
-    cells = development_cells if stage == DEVELOPMENT else lockbox_cells
+    cells = {DEVELOPMENT: development_cells, LOCKBOX: lockbox_cells, SECONDARY: secondary_cells}[stage]
     return list(cells(data.y, data.household, task, design))
+
+
+def secondary_section(data, design: Design, report: SecureReport) -> dict[str, Any]:
+    """D61: the design, everyone's counts, and the hash of the lockbox those people now include."""
+    _, lockbox = lockbox_split(data.y, data.household, task_key(data.condition, data.status_bin), design)
+    return {"design": design.__dict__, "sample": "full: development and lockbox together (D61)",
+            "lockbox_hash": lockbox_hash(data.household, lockbox),
+            "everyone": {"n": report.count(int(data.n)), "cases": report.count(int(data.y.sum()))}}
+
+
+def secondary_recipe(args, current: dict[str, Any]) -> dict[str, Any]:
+    """D61: the development run's frozen config (``--frozen-config``) with only the primary network and the part's
+    settings from the current config. The ``rerun`` profile refuses to run without the frozen config."""
+    if args.part not in PARTS:
+        raise SystemExit(f"--stage secondary needs --part, one of {PARTS}")
+    if args.frozen_config:
+        frozen = json.loads(Path(args.frozen_config).read_text())
+        if args.frozen_hash and config_hash(frozen) != args.frozen_hash:
+            raise SystemExit(f"{args.frozen_config} has hash {config_hash(frozen)[:12]}, not --frozen-hash "
+                             f"{args.frozen_hash[:12]}")
+    elif current["profile"] == "rerun":
+        raise SystemExit("the secondary analyses start from the development run's frozen config: "
+                         "pass --frozen-config <development run dir>/config.json")
+    else:
+        frozen = current  # fixtures and test profiles: the profile itself stands in for the frozen recipe
+    config = secondary_config(frozen, current, args.part)
+    config["secondary_frozen_hash"] = config_hash(frozen)
+    return config
 
 
 def prepare(args, config: dict[str, Any]) -> None:
     """Build and store each task's dataset and the plan; the report holds each task's counts and the split's."""
     run_dir = args.run_dir
-    if args.tasks:  # the subset is part of the recipe: a subset run's hash never opens the whole profile's lockbox
-        config = {**config, ("conditions" if args.cohort == "hrs" else "tasks"): list(args.tasks)}
+    key = "conditions" if args.cohort == "hrs" else "tasks"
+    if args.stage == SECONDARY:
+        config = secondary_recipe(args, config)
+        config = {**config, key: part_tasks(config, args.part, list(args.tasks or config[key]))}
+        if not config[key]:
+            raise SystemExit(f"part {args.part} has no task in this cohort")
+    elif args.tasks:  # the subset is part of the recipe: a subset run's hash never opens the whole profile's lockbox
+        config = {**config, key: list(args.tasks)}
     frozen = config_hash(config)
     if args.stage == LOCKBOX:
         require_frozen(config, args.frozen_hash)
@@ -149,7 +200,8 @@ def prepare(args, config: dict[str, Any]) -> None:
                              "use another --run-dir")
         if any((run_dir / "cells").rglob("*.json")):
             raise SystemExit(f"{run_dir} already has computed cells; a new plan would renumber them: use another --run-dir")
-    report = SecureReport(f"{NOTEBOOK}_{args.cohort}_prepare_{args.stage}", source=args.cohort, out_dir=args.report_dir,
+    report = SecureReport(f"{NOTEBOOK}_{args.cohort}_prepare_{args.stage}{_part_suffix(config)}", source=args.cohort,
+                          out_dir=args.report_dir,
                           data_file=_data_file(args.cohort, args))
     report.add("config_hash", frozen)
     report.add("config", config)
@@ -162,13 +214,17 @@ def _prepare(args, config: dict[str, Any], frozen: str, report: SecureReport) ->
     design = Design.from_config(config)
     datasets = build_datasets(args.cohort, config, args)
     script = cohort_script(args.cohort)
+    repeats = part_repeats(config, args.part, design.repeats) if args.stage == SECONDARY else None
     cells = []
     for name, data in datasets.items():
         _atomic_write(run_dir / "datasets" / f"{name}.pkl", lambda h, d=data: pickle.dump(d, h, protocol=5))
         task = task_key(data.condition, data.status_bin)
         report.add(f"tasks/{name}/dataset", script.dataset_section(report, data.report))
-        report.add(f"tasks/{name}/design", design_section(data.y, data.household, task, design, report))
+        report.add(f"tasks/{name}/design", secondary_section(data, design, report) if args.stage == SECONDARY
+                   else design_section(data.y, data.household, task, design, report))
         for cell in plan_cells(data, design, args.stage):
+            if repeats is not None and cell.repeat not in repeats:
+                continue
             cells.append({"task": name, "stage": cell.stage, "repeat": cell.repeat, "fold": cell.fold, "seed": cell.seed,
                           "n_train": int(len(cell.train))})
     report.add("cells", len(cells))
@@ -176,6 +232,7 @@ def _prepare(args, config: dict[str, Any], frozen: str, report: SecureReport) ->
     _write_json(run_dir / "config.json", config)
     _write_json(run_dir / "plan.json", {
         "cohort": args.cohort, "profile": config["profile"], "stage": args.stage, "config_hash": frozen,
+        "part": config.get("secondary_part"), "frozen_recipe_hash": config.get("secondary_frozen_hash"),
         "design": design.__dict__, "tasks": list(datasets), "cells": cells, "git_hash": git_hash(),
         "data_file": data_file_stamp(_data_file(args.cohort, args)), "prepared": datetime.now().isoformat(timespec="seconds"),
     })
@@ -237,6 +294,23 @@ def compute_cell(run_dir: Path, plan: dict[str, Any], config: dict[str, Any], in
     start = time.perf_counter()
     data = load_dataset(run_dir, entry["task"])
     cell = find_cell(data, Design(**plan["design"]), entry)
+    if entry["stage"] == SECONDARY:  # D61: one part's fits; the result's arrays stay in the run directory
+        part = config["secondary_part"]
+        print(f"{prefix}cell {index} {part} {entry['task']} repeat {cell.repeat} fold {cell.fold}: start", flush=True)
+        result = run_part(part, data, cell.train, cell.test, cell.fold, config, cell.seed, MIN_CELL, repeat=cell.repeat,
+                          progress=lambda stage, seconds: print(f"{prefix}cell {index} {stage} {seconds:.0f} s",
+                                                                flush=True))
+        arrays = {"test": cell.test.astype(np.int64)}
+        tree = split_arrays(result, arrays)
+        _atomic_write(arrays_path, lambda h: np.savez_compressed(h, **arrays))
+        _write_json(record_path, {
+            **entry, "index": index, "config_hash": plan["config_hash"], "git_hash": git_hash(), "host": platform.node(),
+            "threads": n_threads(config), "torch": torch.__version__, "n_train": int(len(cell.train)),
+            "n_test": int(len(cell.test)), "test_cases": int(data.y[cell.test].sum()), "result": tree,
+            "seconds": time.perf_counter() - start, "finished": datetime.now().isoformat(timespec="seconds"),
+        })
+        print(f"{prefix}cell {index} {part} done {time.perf_counter() - start:.0f} s", flush=True)
+        return True
     maps, predictions = MapTotals.empty(), {}
     # The label-shuffle control refits every network, so it runs in the first repeat (or lockbox seed) only, on the
     # folds `sanity.label_random_folds` lists. Maps and their controls: every lockbox seed, and the development repeats
@@ -439,10 +513,75 @@ def lockbox_section(data, cells: list[tuple[dict, dict]], models: list[str], net
                                         "draw for every seed (Gate 2)", "gaps": gaps}
 
 
+def _part_suffix(config: dict[str, Any]) -> str:
+    return f"_{config['secondary_part']}" if config.get("secondary_part") else ""
+
+
+def load_cells(run_dir: Path, plan: dict[str, Any], entries: list[dict[str, Any]]) -> list[tuple[dict, dict]]:
+    out = []
+    for entry in entries:
+        record_path, arrays_path = cell_paths(run_dir, entry)
+        record = json.loads(record_path.read_text())
+        if record["config_hash"] != plan["config_hash"]:
+            raise RuntimeError(f"cell {record['index']} was fitted with another config")
+        with np.load(arrays_path) as arrays:
+            out.append((record, {k: arrays[k] for k in arrays.files}))
+    return out
+
+
+def finalize_secondary(args, plan: dict[str, Any], frozen: dict[str, Any]) -> None:
+    """D61: each task's cells reduced by its part's summary; aggregates only."""
+    cohort, part = plan["cohort"], plan["part"]
+    report = SecureReport(f"{NOTEBOOK}_{cohort}_secondary_{part}", source=cohort, out_dir=args.report_dir)
+    report.add("data_file", plan["data_file"])
+    report.add("config", frozen)
+    report.add("config_hash", plan["config_hash"])
+    report.add("meta/stage", SECONDARY)
+    report.add("meta/part", part)
+    report.add("meta/frozen_recipe_hash", plan.get("frozen_recipe_hash"))
+    report.add("meta/note", "D61: full sample, exploratory; the lockbox verdict is the only confirmatory result")
+    with guarded(report, debug=args.debug):
+        missing = [i for i, e in enumerate(plan["cells"]) if not cell_paths(args.run_dir, e)[0].exists()]
+        if missing:
+            raise RuntimeError(f"{len(missing)} cells not done (first: {missing[0]}); finalize needs every cell")
+        script = cohort_script(cohort)
+        design = Design(**plan["design"])
+        meta = {"git_hashes": set(), "hosts": set(), "seconds": 0.0}
+        for task in plan["tasks"]:
+            data = load_dataset(args.run_dir, task)
+            cells = load_cells(args.run_dir, plan, [e for e in plan["cells"] if e["task"] == task])
+            tests = {(r["repeat"], r["fold"]): a["test"] for r, a in cells}
+            for r in sorted({rec["repeat"] for rec, _ in cells}):  # each repeat's folds cover everyone once
+                tested = np.sort(np.concatenate([t for (rr, _), t in tests.items() if rr == r]))
+                if not np.array_equal(tested, np.arange(data.n)):
+                    raise RuntimeError(f"repeat {r} of {task} does not cover every person once")
+            for record, _ in cells:
+                meta["git_hashes"].add(record["git_hash"])
+                meta["hosts"].add(record["host"])
+                meta["seconds"] += record["seconds"]
+            joined = [(record, join_arrays(record["result"], arrays)) for record, arrays in cells]
+            section = f"tasks/{task}"
+            report.add(f"{section}/dataset", script.dataset_section(report, data.report))
+            report.add(f"{section}/design", secondary_section(data, design, report))
+            report.add(f"{section}/channel_names", list(data.channel_names))
+            report.add(f"{section}/static_names", list(data.static_names))
+            report.add(f"{section}/{part}", summarise_part(part, data, joined, tests, frozen, report))
+            print(f"{task}: {len(cells)} cells", flush=True)
+        report.add("meta/cells", {"n": len(plan["cells"]), "git_hashes": sorted(meta["git_hashes"]),
+                                  "hosts": len(meta["hosts"]), "cpu_hours": meta["seconds"] / 3600})
+        report.add("meta/torch", torch.__version__)
+    _write_json(args.run_dir / "finalized.json", {"report": report.name, "cells": len(plan["cells"]),
+                                                  "config_hash": plan["config_hash"],
+                                                  "finished": datetime.now().isoformat(timespec="seconds")})
+
+
 def finalize(args, config: dict[str, Any]) -> None:
     del config
     plan, frozen = load_plan(args.run_dir)
     cohort, stage = plan["cohort"], plan["stage"]
+    if stage == SECONDARY:
+        finalize_secondary(args, plan, frozen)
+        return
     report = SecureReport(f"{NOTEBOOK}_{cohort}_{stage}", source=cohort, out_dir=args.report_dir)
     report.add("data_file", plan["data_file"])
     report.add("config", frozen)
@@ -578,13 +717,64 @@ def verdict_command(args) -> None:
     print(json.dumps({"by_comparator": calls, "overall": overall(calls)}, indent=1))
 
 
+def cohorts_command(args) -> None:
+    """D61 part 7: the paired outcomes' relative quantities from the two cohorts' secondary reports."""
+    from utils.data_analysis_06_secondary import cohort_pairs
+
+    reports: dict[str, dict[str, Any]] = {}
+    for path in args.report:
+        body = json.loads(Path(path).read_text())
+        if body.get("meta", {}).get("stage") != SECONDARY:
+            raise SystemExit(f"{path} is not a secondary report")
+        reports.setdefault(body["meta"]["part"], {})[body["source"]] = body
+    pairs = cohort_script("hrs").load_config(args.profile)["secondary"]["cohort_pairs"]
+    report = SecureReport(f"{NOTEBOOK}_secondary_cohorts", source="hrs+bcs70", out_dir=args.report_dir)
+    report.add("reports", {part: {c: b.get("report", "") for c, b in found.items()} for part, found in reports.items()})
+    report.add("pairs", cohort_pairs(reports, pairs))
+    report.add("note", "relative quantities only: definitions, prevalence and rows differ, so raw AUCs are not compared")
+    path = report.write()
+    print(f"Report written to {P.relative(path)}")
+
+
+def figures_command(args) -> None:
+    """D61: the figures of secondary reports, drawn from their aggregates."""
+    from utils.data_analysis_06_secondary import gap_forest, static_band_figure
+    from utils.shared_style import load_style
+
+    style = load_style("04_hrs_chronic_cnn")
+    out_dir = P.PROJECT_ROOT / "output" / "figures" / "data_analysis" / NOTEBOOK
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    for path in args.report:
+        body = json.loads(Path(path).read_text())
+        part = body.get("meta", {}).get("part")
+        for task, section in body.get("tasks", {}).items():
+            found = section.get(part)
+            if not found:
+                continue
+            title = f"{body['source']} {task}: {part} (D61, full sample)"
+            if part == "statics":
+                fig = static_band_figure(found, style, title, network=found["models"][-1])
+            elif part in ("time_order", "shared_rows"):
+                fig = gap_forest(found, title, "cost_difference" if part == "time_order" else "network_minus_comparator",
+                                 style=style)
+            else:
+                continue
+            target = out_dir / f"{NOTEBOOK}_{body['source']}_{part}_{task}_{stamp}.png"
+            fig.savefig(target, facecolor="white")
+            print(f"figure: {P.relative(target)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("prepare", "cell", "status", "attempt", "work", "finalize", "verdict"))
+    parser.add_argument("command", choices=("prepare", "cell", "status", "attempt", "work", "finalize", "verdict",
+                                            "cohorts", "figures"))
     parser.add_argument("--cohort", choices=tuple(SCRIPTS), default="hrs")
     parser.add_argument("--profile", default="rerun")
-    parser.add_argument("--stage", choices=(DEVELOPMENT, LOCKBOX), default=DEVELOPMENT)
+    parser.add_argument("--stage", choices=(DEVELOPMENT, LOCKBOX, SECONDARY), default=DEVELOPMENT)
+    parser.add_argument("--part", choices=PARTS, help="secondary: the part (D61)")
     parser.add_argument("--frozen-hash", help="lockbox: the development run's config hash, written down beforehand")
+    parser.add_argument("--frozen-config", type=Path, help="secondary: the development run's config.json (D61)")
     parser.add_argument("--run-dir", type=Path, help="default: <data>/analysis/rerun/<cohort>_<profile>_<stage>")
     parser.add_argument("--tasks", nargs="*", help="prepare: a subset of the profile's tasks / conditions")
     parser.add_argument("--index", type=int, nargs="*", default=[], help="cell: plan indices to compute")
@@ -593,14 +783,15 @@ def main() -> None:
     parser.add_argument("--max-cells", type=int, help="attempt: compute at most this many (a timing run)")
     parser.add_argument("--rand-file", type=Path, default=P.RAND_HRS_FILE)
     parser.add_argument("--data-root", type=Path, default=P.BCS70_DIR)
-    parser.add_argument("--report", nargs="*", default=[], help="verdict: lockbox reports")
+    parser.add_argument("--report", nargs="*", default=[], help="verdict: lockbox reports; cohorts / figures: "
+                                                                  "secondary reports")
     parser.add_argument("--report-dir", type=Path, default=None)
     parser.add_argument("--debug", action="store_true", help="print the traceback on failure (do not paste it)")
     args = parser.parse_args()
-    if args.command == "verdict":
-        verdict_command(args)
+    if args.command in ("verdict", "cohorts", "figures"):
+        {"verdict": verdict_command, "cohorts": cohorts_command, "figures": figures_command}[args.command](args)
         return
-    args.run_dir = (args.run_dir or default_run_dir(args.cohort, args.profile, args.stage)).resolve()
+    args.run_dir = (args.run_dir or default_run_dir(args.cohort, args.profile, args.stage, args.part)).resolve()
     config = cohort_script(args.cohort).load_config(args.profile) if args.command == "prepare" else {}
     if args.attempt is not None:
         args.attempt = args.attempt.resolve()

@@ -7,8 +7,11 @@ Every outer fold before D60 was scored and read many times, so the rerun splits 
   ``lockbox_cells`` fit on every development person with ``lockbox_seeds`` seeds and score the lockbox.
 * **Development.** The other households: ``repeats`` repeats of ``outer_folds`` household folds. One seed per
   repeat draws its partition, and every fit in a fold takes its seed from the repeat and the fold
-  (``Cell.seed``), so a repeat is a fresh split *and* fresh networks (D60). Tuning, variant choices and the
-  secondary analyses use development cells only.
+  (``Cell.seed``), so a repeat is a fresh split *and* fresh networks (D60). Tuning and variant choices use
+  development cells only.
+* **Secondary (D61).** Once both lockboxes were scored, the secondary analyses run on every person of a task:
+  ``repeats`` repeats of ``outer_folds`` household folds over the whole task, no lockbox, with seeds of their own
+  (``secondary_cells``). Exploratory; the lockbox verdict stays the only confirmatory result.
 
 A cell is one (stage, repeat, fold): the unit a cluster worker computes. Its ``train`` and ``test`` index the
 task's dataset. Nothing here reads a label beyond the stratification, and nothing depends on the models.
@@ -27,7 +30,7 @@ from sklearn.model_selection import StratifiedGroupKFold
 from utils.shared_dgp import MASTER_SEED
 from utils.shared_reproducibility import stable_seed
 
-DEVELOPMENT, LOCKBOX = "development", "lockbox"
+DEVELOPMENT, LOCKBOX, SECONDARY = "development", "lockbox", "secondary"
 LOCKBOX_PARTS = 20  # the lockbox is ``round(share * 20)`` of 20 stratified household parts: 3 of 20 = 15%
 
 
@@ -51,7 +54,7 @@ class Design:
 
 @dataclass(frozen=True)
 class Cell:
-    stage: str  # DEVELOPMENT or LOCKBOX
+    stage: str  # DEVELOPMENT, LOCKBOX or SECONDARY
     repeat: int  # development: the repeat; lockbox: the seed's index
     fold: int  # development: the outer fold; lockbox: 0
     train: np.ndarray
@@ -101,6 +104,18 @@ def development_cells(y: np.ndarray, household: np.ndarray, task: str, design: D
         y_dev = y[development]
         for f, (train, test) in enumerate(splitter.split(np.zeros_like(y_dev), y_dev, household[development])):
             yield Cell(DEVELOPMENT, r, f, development[train], development[test], _seed(design, "fit", task, r, f))
+
+
+def secondary_cells(y: np.ndarray, household: np.ndarray, task: str, design: Design,
+                    repeats: list[int] | None = None) -> Iterator[Cell]:
+    """D61: every (repeat, fold) over the whole task, development and lockbox together (stratified on ``y``,
+    households whole), each repeat's partition and fits from seeds of their own."""
+    everyone = np.arange(len(y))
+    for r in range(design.repeats) if repeats is None else repeats:
+        splitter = StratifiedGroupKFold(n_splits=design.outer_folds, shuffle=True,
+                                        random_state=_seed(design, "secondary_repeat", task, r) % 2**31)
+        for f, (train, test) in enumerate(splitter.split(np.zeros_like(y), y, household)):
+            yield Cell(SECONDARY, r, f, everyone[train], everyone[test], _seed(design, "secondary_fit", task, r, f))
 
 
 def lockbox_cells(y: np.ndarray, household: np.ndarray, task: str, design: Design) -> Iterator[Cell]:

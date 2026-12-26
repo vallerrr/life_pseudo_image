@@ -319,7 +319,7 @@ reports in §9 (k = 50 per task).
 
 ## §8 Secondary analyses (D61)
 
-Decided 2026-12-25/26; being built. They replace D60's secondary list. Only the lockbox verdict (§6) is confirmatory;
+Decided 2026-12-25/26; built 2026-12-26 (`06_rerun.py --stage secondary --part <part>`, `data_analysis_06_secondary`), not yet run. They replace D60's secondary list. Only the lockbox verdict (§6) is confirmatory;
 everything here is exploratory.
 
 **Sample and design.**
@@ -333,16 +333,20 @@ everything here is exploratory.
 **Models.** The image GRU against LightGBM cells and elastic net cells. The attention CNN is dropped; the records GRU
 stays in the main run only. Other benchmarks are shown where a part already fits them, never as the yardstick.
 
+**Order and repeats.** Statics runs first: its timings set how many repeats the costlier parts get
+(`secondary.parts.<part>.repeats`; time order is on hold until then; likely 3 or 5 for time order, shared rows, the
+learning curve and stability).
+
 | part | question | outcomes | design |
 |---|---|---|---|
 | 1. time order (D38, D47) | Does order or recency matter, and more for the GRU than for LightGBM? | all 17 | arms `history` (earlier waves shuffled, latest kept), `person` (all shuffled), `latest` (latest observation only); GRU retuned per arm, comparators refitted; headline: fold-paired GRU − LightGBM cells loss difference under the same arm |
-| 2. disagreement (D34) | Where does the GRU do better or worse than each comparator? | all 17 | consensus concordance ranks people; the largest disagreements described; tasks the GRU won are marked, never selected |
-| 3. life course (D55) | Do gaps differ by accumulation level (0/1/2/3+ persistent risk factors) or by events in sensitive windows? | all 17 | O − E, AUC within group, fold-paired gaps, contrasts; Holm over the contrasts within each outcome (per network, comparator, metric); degree by 34 has its own rules |
-| 4. learning curve (D32) | Would the GRU pull ahead with more data? | all 17 | shares 5, 10, 20, 35, 50, 70, 100%; inverse power law AUC(n) = a − b·n^(−c) per fold, also log loss; asymptote *a*, GRU − LightGBM difference in *a*, crossing n, with fold intervals; no projection past 2× the largest n |
+| 2. disagreement (D34) | Where does the GRU do better or worse than each comparator? | all 17 | consensus concordance ranks people; the top-10% disagreements against each comparator described; BCS70 entry groups by first sweep age (birth / childhood / adult) and birth-static groups; tasks the GRU won are marked, never selected |
+| 3. life course (D55) | Do gaps differ by accumulation level (0/1/2/3+ persistent risk factors) or by events in sensitive windows? | HRS all; BCS70 degree by 34 only | O − E, AUC within group, fold-paired gaps, contrasts; Holm over the contrasts within each outcome (per network, comparator, metric); degree by 34 has its own rules, the BCS70 adult outcomes none yet |
+| 4. learning curve (D32) | Would the GRU pull ahead with more data? | all 17 | shares 10, 20, 35, 50, 70, 100% (a share with too few households of the rarer class to tune is skipped, NaN); inverse power law AUC(n) = a − b·n^(−c) per fold, also log loss, on the finite shares; asymptote *a* and the GRU − comparator gap at twice the largest n (`at_twice_n_gap`), corrected t; no crossing n, no projection further |
 | 5. map stability (D31) | Are the GRU's EG maps stable over seeds, folds, row shuffles? | all 17 | read only where the GRU passes both D59 controls |
 | 6. pathways (D35) | Do cases' maps form stable clusters? | all 17 | the GRU's row-level EG; kept only if stable over seeds, bootstraps, folds; same control rule |
-| 7. two cohorts | Is the sequence worth more early or late in life? | diabetes, depression / Malaise, ADL / disability | compare the GRU's gaps, time-order losses, static share, asymptotes (not raw AUC); an HRS arm on the rows both cohorts share (BMI, smoking, depressive symptoms, paid work, partner, home ownership) |
-| 8. statics | How much do fixed traits carry, and does sex change how the image is read? | all 17 | EG over statics, sex flip, permutation importance (below) |
+| 7. two cohorts | Is the sequence worth more early or late in life? | diabetes, depression / Malaise, ADL / disability | compare the GRU's gaps, time-order losses, static share, asymptotes (not raw AUC); an arm in each cohort on the six rows both share (BMI, smoking, depressive symptoms / Malaise, paid work, partner, home ownership), on the paired outcomes only |
+| 8. statics | How much do fixed traits carry, and does sex change how the image is read? | all 17 | EG over statics, EG vs TreeSHAP / elastic-net ranks, D59 controls on repeat 0, sex flip, permutation importance (below) |
 
 **Part 8, in detail.**
 * **EG over the statics.**
@@ -351,8 +355,16 @@ stays in the main run only. Other benchmarks are shown where a part already fits
   * Cells and statics then share one total, which gives a signed per-person attribution for female and an
     image-versus-static share (Σ|EG|).
   * The mask and Δ planes still do not move, so the total is the part attributed to values.
-  * The D59 controls must also show static attributions collapsing. LightGBM is decomposed with TreeSHAP, the elastic
-    net exactly.
+  * LightGBM is decomposed with TreeSHAP, the elastic net exactly; every model's observed-cell maps are kept with the
+    same per-repeat floor.
+* **EG against TreeSHAP and the elastic net.** Spearman of the GRU's and each comparator's ranks, on the population maps
+  and per cell-run (mean, corrected t): cells (|attribution|, top-10% Jaccard, row and column profiles; signed),
+  rows, statics and rows + statics together, absolute and signed. Over observed cells only: EG gives an unobserved cell
+  no mass, while TreeSHAP and missing indicators credit missingness, so the static share is value-only for the GRU but
+  value plus missingness for the comparators.
+* **D59 controls.** On every fold of repeat 0, the weight-redrawn and the label-shuffled GRU, explained by the same
+  joint EG: mass ratio and similarity for cells, statics and both; maps are read only if the mass ratio is below 0.2
+  in every fold.
 * **Map figure.**
   * The statics form a band below the image rows. Each static is one cell spanning every bin, on the same colour
     scale, with its value printed in it; repeating it per bin would show K times its mass.
@@ -361,6 +373,7 @@ stays in the main run only. Other benchmarks are shown where a part already fits
   * Female set to the other value. Reported: the mean, SD and quantiles of each person's change in log-odds; the spread
     is the interaction.
   * The elastic net, whose flip is the same constant for everyone, is the reference.
+  * People whose sex is missing are left out: their flip would be 0 by construction.
   * Reported by the search's `statics: head / steps` choice: only `steps` lets sex change how the sequence is read.
 * **Permutation importance.**
   * The AUC and log-loss loss per static, 20 shuffles per fold, fold-paired.

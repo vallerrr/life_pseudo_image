@@ -25,7 +25,9 @@ RERUN = ROOT / "src/data_analysis/06_rerun.py"
 REQUIREMENTS = ROOT / "requirements.txt"
 THREADS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "BLIS_NUM_THREADS",
            "PSEUDO_IMAGE_THREADS")
-STAGES = ("development", "lockbox")
+STAGES = ("development", "lockbox", "secondary")
+PARTS = ("statics", "time_order", "shared_rows", "disagreement", "life_course", "learning_curve", "stability",
+         "pathways")  # D61, statics first; as data_analysis_06_secondary.PARTS
 COHORTS = ("hrs", "bcs70")
 
 
@@ -82,7 +84,8 @@ def parser():
     p.add_argument("--stage", choices=STAGES, default="development")
     p.add_argument("--analysis-profile", default="rerun", help="The analysis config profile (04/05); default rerun")
     p.add_argument("--tasks", nargs="+", help="A subset of the profile's tasks / conditions")
-    p.add_argument("--frozen-hash", help="Lockbox: the finalized development run's config hash")
+    p.add_argument("--frozen-hash", help="Lockbox and secondary: the finalized development run's config hash")
+    p.add_argument("--part", choices=PARTS, help="Secondary (D61): the part to run")
     p.add_argument("--max-cells", type=positive, help="A timing run: compute this many cells and do not finalize")
     p.add_argument("--rand-file", help="HRS: the RAND file, if not the data folder's default")
     p.add_argument("--data-root", help="BCS70: the folder of UKDA downloads, if not the data folder's default")
@@ -125,7 +128,13 @@ def wall_seconds(value):
 
 def development_hashes(base, cohort, profile):
     """Config hashes of this cohort's finalized development runs: the only recipes a lockbox may open with."""
-    return {json.loads(path.read_text())["config_hash"]
+    return set(development_runs(base, cohort, profile))
+
+
+def development_runs(base, cohort, profile):
+    """Config hash -> run directory of this cohort's finalized development runs (D61: the secondary stage reads the
+    frozen recipe from that directory's config.json)."""
+    return {json.loads(path.read_text())["config_hash"]: path.parent
             for path in Path(base).glob(f"{cohort}_{profile}_development-*/finalized.json")}
 
 
@@ -133,7 +142,7 @@ def launch_spec(args):
     if not args.account or not args.account.strip():
         raise ValueError("Slurm requires an explicit --account (also when resuming); no default account is used")
     if args.resume:
-        if any((args.cohort, args.tasks, args.frozen_hash, args.max_cells, args.nodes, args.partition, args.time_limit,
+        if any((args.cohort, args.tasks, args.frozen_hash, args.part, args.max_cells, args.nodes, args.partition, args.time_limit,
                 args.memory, args.plan_memory, args.plan_time, args.constraint, args.rand_file, args.data_root)):
             raise ValueError("--resume reuses the run's frozen design and resources; give only --profile and --account")
         return None
@@ -146,8 +155,16 @@ def launch_spec(args):
             raise ValueError("The lockbox stage needs --frozen-hash, the development run's 64-character config hash")
         if args.max_cells:
             raise ValueError("The lockbox is opened once, whole: no --max-cells")
+    elif args.stage == "secondary":
+        if not args.frozen_hash or not re.fullmatch(r"[0-9a-f]{64}", args.frozen_hash):
+            raise ValueError("The secondary stage needs --frozen-hash, the development run's 64-character config hash: "
+                             "its config.json is the frozen recipe (D61)")
+        if not args.part:
+            raise ValueError("The secondary stage needs --part")
     elif args.frozen_hash:
-        raise ValueError("--frozen-hash belongs to the lockbox stage")
+        raise ValueError("--frozen-hash belongs to the lockbox stage (and the secondary stage, D61)")
+    if args.part and args.stage != "secondary":
+        raise ValueError("--part belongs to the secondary stage")
     for name in ("analysis_profile",):
         if not re.fullmatch(r"[A-Za-z0-9_]+", getattr(args, name)):
             raise ValueError(f"--{name.replace('_', '-')} may contain only letters, digits and _")
@@ -175,9 +192,10 @@ def launch_spec(args):
         if isinstance(value, str) and ("\n" in value or "\r" in value or "\x00" in value):
             raise ValueError("scheduler fields must be single-line strings")
     base = data_dir() / "analysis" / "rerun"
-    output = base / f"{args.cohort}_{args.analysis_profile}_{args.stage}-{uuid.uuid4().hex[:12]}"
+    stage = f"{args.stage}_{args.part}" if args.stage == "secondary" else args.stage
+    output = base / f"{args.cohort}_{args.analysis_profile}_{stage}-{uuid.uuid4().hex[:12]}"
     rerun = dict(cohort=args.cohort, stage=args.stage, profile=args.analysis_profile, tasks=args.tasks,
-                 frozen_hash=args.frozen_hash, max_cells=args.max_cells,
+                 frozen_hash=args.frozen_hash, part=args.part, max_cells=args.max_cells,
                  rand_file=str(Path(args.rand_file).resolve()) if args.rand_file else None,
                  data_root=str(Path(args.data_root).resolve()) if args.data_root else None)
     spec = dict(format_version=1, profile=args.profile, rerun=rerun, output=str(output), cluster=cluster,
@@ -282,6 +300,9 @@ def rerun_arguments(spec, action):
             args += ["--tasks", *rerun["tasks"]]
         if rerun["frozen_hash"]:
             args += ["--frozen-hash", rerun["frozen_hash"]]
+        if rerun.get("part"):
+            runs = development_runs(Path(spec["output"]).parent, rerun["cohort"], rerun["profile"])
+            args += ["--part", rerun["part"], "--frozen-config", runs[rerun["frozen_hash"]] / "config.json"]
         if rerun["rand_file"]:
             args += ["--rand-file", rerun["rand_file"]]
         if rerun["data_root"]:

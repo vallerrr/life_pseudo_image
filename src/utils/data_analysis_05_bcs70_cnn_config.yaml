@@ -85,6 +85,20 @@ patterns:
     "10_16": [11, 17]
   sensitive: "10_16"          # adolescence, just before the post-16 choice of staying in education
 
+# D61: the secondary analyses, as analysis 04's `secondary` block (merged into it). BCS70's own static groups
+# (analysis 04's HRS groups find none of their statics here and are skipped).
+secondary:
+  parts:
+    statics:
+      groups:
+        maternal: [mother_age, mother_left_school, maternal_smoking]
+        birth: [birthweight, gestation]
+    shared_rows:              # part 7: the three paired outcomes on the six rows HRS also has (HRS keeps the same six)
+      tasks: [diabetes_46, malaise_new_51, disabled_51]
+      rows: [bmi, smoker, malaise, paid_work, partner, owner_occupier]
+    life_course:              # D55's accumulation and events read on the attainment outcome only
+      tasks: [degree_34]
+
 profiles:
   full: {}
   # D51: childhood rows rewritten (7 arms with the single ages; about 3x the run per task).
@@ -231,6 +245,18 @@ profiles:
           grid: {hidden: [8], lr: [0.003], weight_decay: [0.0001], dropout: [0.1]}
     training: {batch_size: 256, max_epochs: 4, patience: 2, ensemble_folds: 2, early_stop_fraction: 0.2}
     attribution: {n_explain: 100, n_baselines: 10, n_samples: 4, development_repeats: 1}   # as rerun (Gate 2)
+    secondary:                # D61 on the fixture, as analysis 04's smoke
+      parts:
+        statics: {shuffles: 2}
+        learning_curve:
+          config:
+            learning_curve: {shares: [0.7, 0.8, 0.9, 1.0], repeats: 1, benchmarks: [lightgbm_cells, elastic_net_cells], extra_networks: {}}
+        stability:
+          config:
+            stability: {networks: [rnn], seeds: 2, permutations: 1, deletion_k: [1, 3], random_draws: 1}
+        pathways:
+          config:
+            pathways: {benchmarks: [lightgbm_cells], seeds: 1, bootstrap: 3, k: [2, 3], n_init: 3, silhouette_n: 200}
     benchmarks:
       windows: [[0, 17], [17, 35], [35, 60]]
       logistic_Cs: 3

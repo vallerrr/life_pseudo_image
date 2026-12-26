@@ -228,6 +228,66 @@ comparisons:
     references: [original/cnn, original/rnn, original/lightgbm_cells, original/lightgbm_summary,
                  original/logistic_summary]
 
+# D61: the secondary analyses (06_rerun.py --stage secondary --part <part>; data_analysis_06_secondary). Full sample
+# (development + lockbox, both lockboxes scored), the same 5 x `rerun_design.repeats` household folds, the frozen
+# recipe (the development run's config.json) with only `network`; exploratory. Each part's `config` overrides the
+# sections it reads (taken from this file, not the frozen config); `tasks` (a list) limits a part to those tasks.
+secondary:
+  network: rnn                                    # the image GRU; the attention CNN is dropped, records main-run only
+  comparators: [lightgbm_cells, elastic_net_cells]
+  # Each part runs every repeat of rerun_design unless it sets `repeats: k` (repeats 0..k-1). Set after the statics
+  # run's timings: the costlier parts (time_order, shared_rows, learning_curve, stability) will likely take 3 or 5.
+  parts:
+    statics:                                      # first: EG over cells and statics, the sex flip, permutation
+      female: female                              # importance, TreeSHAP / elastic-net ranks; D59 controls on repeat 0
+      shuffles: 20
+      groups:
+        socioeconomic: [education_years, father_education, mother_education, lower_occupation]
+        race_ethnicity: [black, other_race, hispanic]
+      # repeats:                                  # all repeats; its timings size the others
+    time_order:                                   # D38/D47 arms, the GRU retuned and the comparators refitted per arm
+      arms: [history, person, latest]             # on hold until the statics timings are in
+      # repeats: 3                                # placeholder: 4 fits per cell
+    shared_rows:                                  # part 7: HRS on the rows BCS70 also has
+      tasks: [diabe, new_diabe, depression, adl]
+      rows: [bmi, smoking, depressive_symptoms, working, married_partnered, not_homeowner]
+      # repeats: 5                                # placeholder: 2 fits per cell
+    disagreement:                                 # D34 on every task
+      config:
+        subgroups:
+          benchmarks: [logistic_static, lightgbm_cells, elastic_net_cells]
+          consensus: [lightgbm_cells, elastic_net_cells, rnn]
+          comparators: [lightgbm_cells, elastic_net_cells]
+          reference: lightgbm_cells
+          references: [lightgbm_cells, elastic_net_cells]   # the top-10% disagreement against each comparator
+    life_course:                                  # D55 on every outcome; Holm within each outcome (as D55)
+      config:
+        patterns:
+          extra_networks: {}
+          gap_models:
+            fixed traits: [logistic_static, lightgbm_static]
+            image-based: [rnn]
+    learning_curve:                               # D32 shares, one draw each; power law per cell
+      config:
+        learning_curve:
+          shares: [0.1, 0.2, 0.35, 0.5, 0.7, 1.0]   # from 0.1: below it a fold's rarer class is too thin to tune
+          repeats: 1
+          benchmarks: [lightgbm_cells, elastic_net_cells]
+          extra_networks: {}
+      # repeats: 3                                # placeholder: 6 shares x 3 models per cell
+    stability:                                    # D31, the GRU only
+      config:
+        stability: {networks: [rnn]}
+      # repeats: 3                                # placeholder: seed and row-order refits per cell
+    pathways:                                     # D35, the GRU only; each repeat clustered on its own
+      config:
+        pathways: {benchmarks: [lightgbm_cells]}
+  cohort_pairs:                                   # part 7: [HRS task, BCS70 task]
+    - [diabe, diabetes_46]
+    - [new_diabe, diabetes_46]
+    - [depression, malaise_new_51]
+    - [adl, disabled_51]
+
 training:
   batch_size: 256
   max_epochs: 200
@@ -341,6 +401,18 @@ profiles:
         early_stopping_rounds: 5
     attribution: {n_explain: 100, n_baselines: 10, n_samples: 4, development_repeats: 1}   # as rerun (Gate 2)
     device: cpu
+    secondary:                # D61 on the fixture: smaller searches over the same parts
+      parts:
+        statics: {shuffles: 2}
+        learning_curve:
+          config:
+            learning_curve: {shares: [0.7, 0.8, 0.9, 1.0], repeats: 1, benchmarks: [lightgbm_cells, elastic_net_cells], extra_networks: {}}
+        stability:
+          config:
+            stability: {networks: [rnn], seeds: 2, permutations: 1, deletion_k: [1, 3], random_draws: 1}
+        pathways:
+          config:
+            pathways: {benchmarks: [lightgbm_cells], seeds: 1, bootstrap: 3, k: [2, 3], n_init: 3, silhouette_n: 200}
   # D31: map stability and faithfulness, diabetes. Run with the `stability` command.
   stability:
     conditions: [diabe]

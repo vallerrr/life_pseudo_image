@@ -47,6 +47,9 @@ def test_a_dry_run_prints_the_launch_and_touches_nothing(tmp_path):
     (("--cohort", "hrs", "--frozen-hash", "0" * 64), "lockbox stage"),
     (("--cohort", "hrs", "--stage", "lockbox", "--frozen-hash", "0" * 64, "--max-cells", "2"), "once"),
     (("--nodes", "1"), "--cohort"),
+    (("--cohort", "hrs", "--stage", "secondary", "--part", "statics"), "frozen-hash"),  # D61
+    (("--cohort", "hrs", "--stage", "secondary", "--frozen-hash", "0" * 64), "--part"),
+    (("--cohort", "hrs", "--part", "statics"), "secondary stage"),
 ])
 def test_the_login_node_refuses_a_bad_launch(extra, message, tmp_path):
     result = _launch(*NEW, *extra, "--dry-run", env={"PSEUDO_IMAGE_DATA": str(tmp_path)})
@@ -149,3 +152,20 @@ def test_a_worker_logs_where_a_cell_failed_and_goes_on(tmp_path):
     assert len(failures) == 4 and set(failures[0]) == {"index", "rank", "type", "file", "line", "function"}
     assert _run("finalize", "--run-dir", run, "--report-dir", tmp_path).returncode != 0
     assert not (run / "finalized.json").exists()
+
+
+def test_the_secondary_stage_reads_the_frozen_recipe_of_that_development_run(tmp_path):
+    """D61: a secondary run's prepare gets the finalized development run's config.json for its hash."""
+    run = tmp_path / "hrs_rerun_development-abc"
+    run.mkdir()
+    (run / "finalized.json").write_text(json.dumps({"config_hash": "f" * 64}))
+    spec = {"output": str(tmp_path / "hrs_rerun_secondary_statics-xyz"),
+            "rerun": {"cohort": "hrs", "profile": "rerun", "stage": "secondary", "tasks": None, "frozen_hash": "f" * 64,
+                      "part": "statics", "rand_file": None, "data_root": None}}
+    args = [str(a) for a in experiment.rerun_arguments(spec, "prepare")]
+    assert args[args.index("--part") + 1] == "statics"
+    assert args[args.index("--frozen-config") + 1] == str(run / "config.json")
+    dry = _launch(*NEW, "--cohort", "hrs", "--stage", "secondary", "--part", "statics", "--frozen-hash", "f" * 64,
+                  "--dry-run", env={"PSEUDO_IMAGE_DATA": str(tmp_path)})
+    assert dry.returncode == 0, dry.stderr
+    assert Path(json.loads(dry.stdout)["launch"]["output"]).name.startswith("hrs_rerun_secondary_statics-")

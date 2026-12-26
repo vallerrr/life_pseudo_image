@@ -50,12 +50,25 @@ def household_subsample(rows: np.ndarray, household: np.ndarray, share: float, r
     return rows[np.isin(household[rows], keep)], order
 
 
+def rarer_class_households(y: np.ndarray, household: np.ndarray) -> int:
+    """The number of households with a case, or with a control, whichever is smaller."""
+    y = np.asarray(y)
+    return int(min(np.unique(household[y == 1]).size, np.unique(household[y == 0]).size))
+
+
 def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test: np.ndarray,
-                        config: dict[str, Any], seed: int) -> list[dict[str, Any]]:
-    """One outer fold: every share x repeat, every model; one record per (share, repeat)."""
+                        config: dict[str, Any], seed: int, progress=None) -> list[dict[str, Any]]:
+    """One outer fold: every share x repeat, every model; one record per (share, repeat).
+
+    A share whose subsample has fewer households of the rarer class than the inner folds need (at least 2) cannot
+    be tuned: it is skipped, its record marked ``skipped`` with every metric NaN, so a fit over shares (D61's power
+    law) uses the finite ones only. ``progress(stage, seconds)``, if given, hears each share's end."""
     spec = config["learning_curve"]
     shares = sorted(spec["shares"])
     y_test = data.y[test]
+    need = max(int(config["inner_folds"]), 2)
+    models = [*spec["benchmarks"], *config["networks"]]
+    blank = {k: float("nan") for k in classification_metrics(y_test, np.full(len(y_test), float(y_test.mean())))}
     records = []
     for repeat in range(spec["repeats"]):
         rng = np.random.default_rng(seed + 31 * (repeat + 1))
@@ -69,6 +82,13 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
             record: dict[str, Any] = {"fold": fold, "repeat": repeat, "share": share, "n_train": int(len(rows)),
                                       "train_cases": int(data.y[rows].sum()), "metrics": {}, "hyperparameters": {},
                                       "members": {}}
+            if rarer_class_households(data.y[rows], data.household[rows]) < need:
+                record.update(skipped=f"fewer than {need} households of the rarer class",
+                              metrics={m: dict(blank) for m in models}, seconds=time.perf_counter() - start)
+                records.append(record)
+                if progress:
+                    progress(f"share {share} repeat {repeat} skipped", record["seconds"])
+                continue
             if spec["benchmarks"]:
                 inner = household_folds(data.y[rows], data.household[rows], config["inner_folds"], seed + 7)
                 predictions, _, _ = fit_benchmarks(data, rows, test, config, seed, inner, only=tuple(spec["benchmarks"]))
@@ -84,6 +104,8 @@ def learning_curve_fold(data: ChronicDataset, fold: int, train: np.ndarray, test
                 record["hyperparameters"][network] = hyper
             record["seconds"] = time.perf_counter() - start
             records.append(record)
+            if progress:
+                progress(f"share {share} repeat {repeat}", record["seconds"])
     return records
 
 

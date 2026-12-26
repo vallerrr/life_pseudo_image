@@ -96,11 +96,40 @@ STACKABLE_BENCHMARKS = ("logistic_summary", "lightgbm_summary", "lightgbm_cells"
 
 
 # --- transformed datasets ---------------------------------------------------------------------------
+def latest_only(data: ChronicDataset) -> ChronicDataset:
+    """``data`` with every row cut to its latest observed cell, in place (D61's ``latest`` arm): each row keeps
+    its most recent value and its age, and the history before it goes. A row never observed stays empty."""
+    M = data.M.copy()
+    K = M.shape[2]
+    seen = M.any(axis=2)  # (n, C)
+    last = K - 1 - np.argmax(M[:, :, ::-1], axis=2)
+    keep = np.zeros_like(M)
+    i, c = np.nonzero(seen)
+    keep[i, c, last[i, c]] = True
+    M &= keep
+    X = np.where(M, data.X, np.nan).astype(data.X.dtype)
+    return dataclasses.replace(data, X=X, M=M, Delta=_delta(M).astype(data.Delta.dtype))
+
+
+def kept_rows(data: ChronicDataset, rows: list[str]) -> ChronicDataset:
+    """``data`` with only ``rows`` in its image, in their own order (D61: HRS on the rows BCS70 also has)."""
+    unknown = [r for r in rows if r not in data.channel_names]
+    if unknown:
+        raise ValueError(f"rows {unknown} are not in the image: {data.channel_names}")
+    c = [data.channel_names.index(r) for r in rows]
+    return dataclasses.replace(data, X=data.X[:, c], M=data.M[:, c], Delta=data.Delta[:, c],
+                               channel_names=tuple(rows),
+                               channel_domains=tuple(data.channel_domains[k] for k in c))
+
+
 def time_shuffled(data: ChronicDataset, how: str, rng: np.random.Generator) -> ChronicDataset:
     """``data`` with its age axis shuffled: ``fixed`` (one order for all), ``person`` (observed bins, per
     person) or ``history`` (as ``person``, but the person's latest observed bin stays where it is, so
-    only the order of the earlier waves is lost: on the canvas design that bin is the label interview)."""
+    only the order of the earlier waves is lost: on the canvas design that bin is the label interview).
+    ``latest`` is no shuffle: every row cut to its latest observation (:func:`latest_only`, D61)."""
     n, _, K = data.X.shape
+    if how == "latest":
+        return latest_only(data)
     if how == "fixed":
         order = np.broadcast_to(rng.permutation(K), (n, K))
     elif how in ("person", "history"):
@@ -112,7 +141,7 @@ def time_shuffled(data: ChronicDataset, how: str, rng: np.random.Generator) -> C
                 bins = bins[:-1]
             order[i, bins] = rng.permutation(bins)
     else:
-        raise ValueError(f"time shuffle must be 'fixed', 'person' or 'history', got {how!r}")
+        raise ValueError(f"time shuffle must be 'fixed', 'person', 'history' or 'latest', got {how!r}")
     take = lambda a: np.take_along_axis(a, order[:, None, :], axis=2)  # noqa: E731
     M = take(data.M)
     return dataclasses.replace(data, X=take(data.X), M=M, Delta=_delta(M).astype(data.Delta.dtype))

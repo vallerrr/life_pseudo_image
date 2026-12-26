@@ -806,13 +806,22 @@ class Ensemble:
         return self.member_predictions(image, static).mean(axis=0)
 
     def expected_gradients(self, image: torch.Tensor, static: torch.Tensor, baselines: torch.Tensor, n_samples: int,
-                           seed: int, observed_reference: bool = False) -> np.ndarray:
-        """EG of the ensemble's P(case): the mean of the members' maps, one member in memory at a time."""
-        total = 0
+                           seed: int, observed_reference: bool = False,
+                           static_baselines: torch.Tensor | None = None) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
+        """EG of the ensemble's P(case): the mean of the members' maps, one member in memory at a time. With
+        ``static_baselines`` (D61) the statics move along the path too and ``(cells, statics)`` is returned."""
+        cells, statics = 0, 0
         for m in self.members:
-            total = total + expected_gradients(m, image, static, baselines, n_samples, seed, target=torch.sigmoid,
-                                               observed_reference=observed_reference)
-        return (total / len(self.members)).astype(np.float32)
+            found = expected_gradients(m, image, static, baselines, n_samples, seed, target=torch.sigmoid,
+                                       observed_reference=observed_reference, static_baselines=static_baselines)
+            if static_baselines is None:
+                cells = cells + found
+            else:
+                cells, statics = cells + found[0], statics + found[1]
+        cells = (cells / len(self.members)).astype(np.float32)
+        if static_baselines is None:
+            return cells
+        return cells, (statics / len(self.members)).astype(np.float32)
 
     def randomised(self, seed: int) -> Ensemble:
         """Every member's weights re-drawn (:func:`randomised_classifier`), each with its own seed."""
