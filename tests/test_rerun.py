@@ -104,7 +104,7 @@ def test_the_verdict_follows_the_d60_rule():
     assert verdict(one_below)["verdict"] != "win"
     tie = {"a": _gap(-0.012, 0.012, -0.008, 0.009), "b": _gap(-0.011, 0.011, -0.009, 0.009), "c": _gap(0.02, 0.06, 0.03, 0.05)}
     assert verdict(tie)["verdict"] == "tie"
-    assert verdict({"a": _gap(-0.05, 0.05, -0.04, 0.04)})["verdict"] == "loss"
+    assert verdict({"a": _gap(-0.05, 0.05, -0.04, 0.04)})["verdict"] == "inconclusive"
     calls = {c: verdict(win) for c in COMPARATORS}
     assert overall(calls) == "win"
     assert overall({COMPARATORS[0]: verdict(win), COMPARATORS[1]: verdict(tie)}) != "win"  # a win needs both

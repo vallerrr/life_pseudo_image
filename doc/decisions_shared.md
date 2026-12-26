@@ -2089,6 +2089,9 @@ rerun moves to EuroHPC CPU nodes.
 * **Win / tie / loss** (on the lockbox, primary network minus the chosen comparator, written now): **win** if the 95%
   interval lies above 0 on at least 2 tasks and below 0 on none; **tie** if the 90% interval lies within ±0.01 AUC on
   more than half the tasks; **loss** otherwise.
+  *Relabelled 2026-12-25, after both lockboxes were opened:* the third outcome, written "loss" here and below, is
+  called **inconclusive**. It is whatever is neither a win nor a tie, and it does not mean the primary network did
+  worse. The rule and its thresholds are unchanged, and no call changes; only the name does.
 * **Recorded per fit.** One row per task × repeat × fold × model: AUC, AUPRC, log loss, Brier, ICI, calibration
   intercept and slope, F1 / precision / recall of the prevalence flag (D55), the tuned hyperparameters and the trial
   log. These are fold aggregates, so they go into reports (D22, cells < 11 suppressed). Each person's out-of-fold

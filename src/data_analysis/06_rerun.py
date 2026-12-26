@@ -9,7 +9,7 @@ Commands, in order:
     cell       compute cells by index (or every pending one): metrics per model, P(case) and map totals per cell
     status     how many cells are done
     finalize   every cell present -> one report: rows per cell x model, means, gaps with intervals, maps
-    verdict    D60's win / tie / loss from lockbox reports (reads reports only)
+    verdict    D60's win / tie / inconclusive from lockbox reports (reads reports only)
 
 Development first; the lockbox only with the frozen recipe's hash, which ``prepare`` printed for development::
 

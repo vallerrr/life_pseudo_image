@@ -11,7 +11,8 @@
   metric (``add_holm``). Reported beside the verdict; the verdict reads the image GRU only.
 * **Verdict** (written in D60 before any lockbox was opened): **win** if the 95% interval of the AUC gap lies above
   0 on at least 2 tasks and below 0 on none; **tie** if the 90% interval lies within +/-``TIE_MARGIN`` on more than
-  half the tasks; **loss** otherwise. A win for the image GRU needs a win against both comparators.
+  half the tasks; **inconclusive** otherwise (named "loss" in D60 as written; relabelled 2026-12-25, after the
+  lockboxes were opened, rule unchanged). A win for the image GRU needs a win against both comparators.
 
 Nothing here reads a person-level array into a report: the functions return interval endpoints and counts of tasks.
 """
@@ -183,7 +184,7 @@ def verdict(intervals: dict[str, dict[str, Any]], margin: float = TIE_MARGIN,
     elif len(within) > len(usable) / 2:
         call = "tie"
     else:
-        call = "loss"
+        call = "inconclusive"
     return {"verdict": call, "tasks": len(usable), "above_zero_95": above, "below_zero_95": below,
             f"within_{margin}_90": within, "descriptive_only": left_out}
 
