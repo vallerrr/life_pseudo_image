@@ -2211,3 +2211,99 @@ attention CNN are within 0.006 of it. Map controls: the image GRU fails the labe
 working (0.30), the records GRU on hypertension and new malaise; the CNN passes all. Their maps are not read. The diabetes
 and new-malaise lockboxes hold 52 and 57 cases, so their lockbox intervals will be wide. Next: both lockboxes, each opened
 once with its development hash, then `verdict` over the two.
+
+---
+
+## D61 — The secondary analyses: full sample after the lockboxes, the image GRU against the two comparators, eight parts
+
+**Date:** 2026-12-25. **Status:** decided by the user 2026-12-25 (multiplicity, format and status ages settled
+2026-12-26); not built. **Builds on:** D31, D32, D34, D35, D38,
+D47, D48, D55, D58–D60. **Scope:** `04`, `05`. **Changes:** D60's "secondary analyses on development data only, never
+the lockbox" and its secondary scope list.
+
+**Why.** D60 kept the lockbox untouched for one confirmatory use. Both lockboxes have now been scored with their frozen
+hashes: BCS70 on 2026-12-22, HRS on 2026-12-24. That use is spent and nothing run now can change it. The secondary
+analyses are exploratory, and the lockbox is too small to confirm one of their findings: 33 dementia cases, 81 new
+diabetes, 107 new depression, 52–57 for BCS70 diabetes and new Malaise. Adding its 15% back helps where they are
+thinnest, for example pattern groups under the suppression threshold of 11. Clinical-prediction practice (Steyerberg;
+Riley et al.; TRIPOD+AI) also prefers resampling on all the data to a split sample. The CNN costs 35–150× the GRU per
+batch (2026-12-16) and is not the primary network.
+
+**Decision.**
+
+*Sample and design*
+* **Full sample.** Every person of a task, development and lockbox together, in the same household-grouped,
+  label-stratified 5 folds × 10 repeats (`shared_design`, with no lockbox parts). Each report records the sample and the
+  frozen config hash it was run from.
+* **Frozen recipe.** No change to the networks, the search or the benchmarks. Each cell tunes on its own inner folds,
+  as in D60.
+* **One sample per comparison.** Each part refits its own reference arm on the same full-sample folds. Its gaps are
+  never set against the main run's numbers, which came from 85% of the people.
+* **Exploratory.** Only the lockbox verdict is confirmatory. Every secondary result is reported as exploratory.
+
+*Models*
+* **The image GRU (`rnn`)** against **LightGBM cells** and **elastic net cells**. Other benchmarks are shown where a
+  part already fits them, never as the yardstick.
+* **Dropped:** the attention CNN (the user, 2026-12-25). The records GRU stays in the main run only (D60).
+
+*Parts* (every task of both cohorts unless stated)
+1. **Time order** (D38, D47). Arms: `history` (earlier waves shuffled, latest kept), `person` (all waves shuffled), and
+   `latest` (only the latest observation of each row). The GRU is retuned per arm, and LightGBM cells and the elastic
+   net are refitted on the same arms. Headline: the fold-paired difference in loss, GRU minus LightGBM cells under the
+   same arm. LightGBM cells reads time too, through which column a cell is in.
+2. **Disagreement** (D34 `subgroups`, revived, data-driven). Where the GRU does better or worse than each comparator:
+   people ranked by consensus concordance, the largest disagreements described. Run on every task, not only those the
+   GRU won, because picking tasks by their win biases the gaps within them (the winner's curse). Tasks the GRU won are
+   marked in the figures.
+3. **Life course** (D55, theory-driven). Gaps within accumulation levels (0 / 1 / 2 / 3+ persistent risk factors) and
+   within events in sensitive age windows: O − E, AUC within each group, fold-paired gaps, contrasts. The groups come
+   from each person's life pattern, so they carry across a cohort's outcomes. Degree by 34 (image 0–16) has its own
+   rules. Comparators `lightgbm_cells` and `elastic_net_cells`, with `lightgbm_cells` drawn in the figures (configs
+   changed 2026-12-23). **Multiplicity:** Holm over the contrasts within each outcome (per network, comparator and
+   metric, as D55), decided by the user 2026-12-26; no adjustment across outcomes, and the grid is reported as
+   exploratory.
+4. **Learning curve** (D32). Training shares 5, 10, 20, 35, 50, 70 and 100% of each training fold's households, with
+   the 100% share weighted equally (D60). An inverse power law, AUC(n) = a − b·n^(−c), is fitted per fold and model,
+   and the same for log loss. Reported: each model's asymptote *a*, the GRU − LightGBM difference in *a*, and the n at
+   which the curves would cross, each with fold intervals. Nothing is projected past 2× the largest n.
+5. **Map stability** (D31). Seed, fold and row-shuffle stability of the GRU's EG maps. A task's maps are read only where
+   the GRU passes both D59 controls.
+6. **Pathways** (D35, added back by the user 2026-12-25). Cases' row-level EG maps clustered, a cluster kept only if it
+   recurs over seeds, bootstraps and folds; the GRU's maps; the same control rule as part 5.
+7. **Same outcome, two cohorts.** HRS diabetes (`diabe`, `new_diabe`) with BCS70 `diabetes_46`; HRS new depression with
+   `malaise_new_51`; HRS ADL with `disabled_51`. Definitions, prevalence and rows differ, so raw AUCs are not compared.
+   Compared instead: the GRU's gap to each comparator, the time-order losses (part 1), the share of attribution that
+   goes to statics (part 8) and the learning-curve asymptotes (part 4). One extra arm refits HRS on only the rows both
+   cohorts have (BMI, smoking, depressive symptoms / Malaise, paid work, partner, home ownership), so a difference
+   reflects life stage rather than the variable list.
+8. **Statics.** Run inside the reference fits of the full-sample runs; no extra training.
+   * **EG over the statics.** Each static's reference is taken from the sampled baseline and moves along the same path
+     as the cells; missing indicators move with their static. Cells and statics then share one total, so female gets a
+     signed attribution per person, and the image and statics each get a share (Σ|EG|, per person and on average). The
+     mask and Δ planes still do not move, so the total is the part attributed to values: whatever the missingness
+     pattern carries is in neither share. The D59 controls must also show static attributions collapsing. LightGBM is
+     decomposed the same way with TreeSHAP, the elastic net exactly (β·(x − x̄)).
+   * **Map figure.** The statics are a band below the image rows, under a separator. Each static is one cell spanning
+     every bin, on the same colour scale, with its value printed in it. It is not repeated per bin, which would show K
+     times its mass. A margin column gives each image row's total over bins next to each static's attribution, so a
+     static is compared with a whole row, not with one cell.
+   * **Sex flip.** Each person's prediction is recomputed with female set to the other value; reported: the mean, SD and
+     quantiles of the change in log-odds. The spread is the interaction; the mean is close to a main effect. The
+     elastic net is the reference, since its flip is the same constant for everyone. Because the search picks
+     `statics: head` or `steps` per cell, results are reported by that choice. Only `steps` lets sex change how the
+     sequence is read; `head` interacts only through the head's ReLU layer. It is the model's counterfactual, not a
+     causal effect.
+   * **Permutation importance.** The AUC and log-loss loss when one static is shuffled across test people, 20 shuffles
+     per fold, fold-paired with the corrected t. Also shuffled as groups: socioeconomic background (own, father's and
+     mother's education, lower occupation) and race/ethnicity, since correlated statics substitute for each other.
+     Also each image row, shuffled whole across people, which gives a static-versus-image importance independent of EG.
+     The same for every model.
+
+*Dropped.* Format (flat MLP, D53) and status ages (D37), by the user 2026-12-26; inputs and stacking (D39, D40),
+kernels (D30), scaling (D33). Permutation importance (part 8) covers part of what inputs measured, and the records GRU
+in the main run covers the format question the flat MLP did not.
+
+**Effect.** None yet. To build: full-sample mode in `shared_design`; the `latest` time-order arm; the subgroups part on
+the comparators; the learning-curve shares and power-law fit; EG over statics in `expected_gradients` (analysis 02's
+function, used by 04 and 05) with the static band in `map_figure`; the flip and permutation in the cell. Then the
+`secondary` profiles of 04 and 05 and their `launch/` entries.

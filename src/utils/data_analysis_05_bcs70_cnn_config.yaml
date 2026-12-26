@@ -53,12 +53,12 @@ comparisons:
 # rows) is dropped, not merged.
 patterns:
   tasks: [degree_34]
-  benchmarks: [logistic_static, lightgbm_static, logistic_summary, lightgbm_summary, lightgbm_cells]
-  comparators: [lightgbm_summary, lightgbm_cells, logistic_summary]
+  benchmarks: [logistic_static, lightgbm_static, logistic_summary, lightgbm_summary, lightgbm_cells, elastic_net_cells]
+  comparators: [lightgbm_cells, elastic_net_cells]   # D60's comparators (the user, 2026-12-23): trees and linear on the same cells
   gap_models:                 # the gap figures: each model minus `primary`, in two panels with their own scales
     fixed traits: [logistic_static, lightgbm_static]
     image-based: [cnn, rnn, records]
-  primary: lightgbm_summary
+  primary: lightgbm_cells     # the comparator the figures draw; elastic_net_cells gaps are in the report too
   extra_networks:             # D53's records GRU, after the run's networks so those keep the run's seeds
     records:
       architecture: {type: records, layers: 1, bidirectional: true}
